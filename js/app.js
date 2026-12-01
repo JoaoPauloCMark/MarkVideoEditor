@@ -377,7 +377,11 @@ const App = {
   bindHeader() {
     const pn = $('#projectName');
     pn.addEventListener('input', () => { this.fitName(); Store.checkpoint('pname'); Store.state.project.name = pn.value; Store.changed('project'); });
-    pn.addEventListener('focus', () => setTimeout(() => pn.select(), 0));
+    // clicar no nome seleciona tudo, para renomear direto (o soltar do clique não desfaz a seleção)
+    let fresh = false;
+    pn.addEventListener('focus', () => { fresh = true; pn.select(); setTimeout(() => { if (document.activeElement === pn && fresh) pn.select(); }, 0); });
+    pn.addEventListener('mouseup', e => { if (fresh) { e.preventDefault(); pn.select(); fresh = false; } });
+    pn.addEventListener('keydown', () => { fresh = false; });
     pn.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') pn.blur(); });
     pn.addEventListener('blur', () => {
       if (!pn.value.trim()) { Store.state.project.name = 'Meu vídeo'; pn.value = 'Meu vídeo'; Store.changed('project'); }
