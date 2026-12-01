@@ -1,0 +1,15 @@
+# dependências e builds da versão Electron (opcional)
+node_modules/
+dist/
+
+# repositórios de referência clonados localmente (não fazem parte do projeto)
+repos/
+
+# arquivos do sistema e de editores
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+.claude/
+*.log

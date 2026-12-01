@@ -1,0 +1,61 @@
+{
+  "name": "markedit",
+  "productName": "MarkEdit",
+  "version": "1.0.0",
+  "description": "Editor de vídeo simples e moderno",
+  "author": "MarkEdit",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable",
+    "pack": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "com.markedit.editor",
+    "productName": "MarkEdit",
+    "copyright": "MarkEdit",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "index.html",
+      "css/**",
+      "js/**",
+      "electron/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "MarkEdit",
+      "artifactName": "MarkEdit-Instalador-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "MarkEdit-Portatil-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}

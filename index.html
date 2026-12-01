@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: blob: data:; img-src 'self' file: blob: data: media:; media-src 'self' file: blob: data: media:; style-src 'self' 'unsafe-inline'; script-src 'self' file:; connect-src 'self' file: blob: data: media:" />
+  <title>MarkEdit · Editor de Vídeo</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M12 9.5v13l10.5-6.5z' fill='white'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- ============ BARRA SUPERIOR ============ -->
+  <header class="topbar">
+    <button class="icon-btn" id="homeBtn" title="Início — seus projetos (o projeto atual fica salvo nos rascunhos)" data-icon="home"></button>
+    <div class="brand">
+      <span class="brand-logo" id="brandLogo"></span>
+      <span class="brand-name">MarkEdit</span>
+    </div>
+    <span class="topbar-sep"></span>
+    <label class="project-title" title="Renomear projeto">
+      <input id="projectName" spellcheck="false" maxlength="60" autocomplete="off" />
+      <span data-icon="edit"></span>
+    </label>
+    <span class="save-status" id="saveStatus"></span>
+    <div class="topbar-spacer"></div>
+    <button class="icon-btn" id="layoutBtn" title="Restaurar o tamanho padrão dos painéis" data-icon="layout"></button>
+    <button class="icon-btn" id="themeBtn" title="Alternar tema claro/escuro"></button>
+    <button class="icon-btn" id="saveCopyBtn" title="Salvar uma cópia do projeto em arquivo (.markedit), na pasta que quiser" data-icon="save"></button>
+    <button class="btn btn-ghost" id="newProjectBtn" data-icon="filePlus" title="Criar outro projeto (este continua salvo nos rascunhos)">Novo projeto</button>
+    <button class="btn btn-navy" id="exportBtn" data-icon="upload">Exportar</button>
+  </header>
+
+  <!-- ============ ÁREA DE TRABALHO ============ -->
+  <main class="workspace" id="workspace">
+    <nav class="rail" id="rail">
+      <button class="rail-btn active" data-view="media" data-icon="media" title="Mídia (clique de novo para recolher o painel)"><span>Mídia</span></button>
+      <button class="rail-btn" data-view="audio" data-icon="music" title="Áudio"><span>Áudio</span></button>
+      <button class="rail-btn" data-view="text" data-icon="type" title="Texto"><span>Texto</span></button>
+      <button class="rail-btn" data-view="transitions" data-icon="transitions" title="Transições (arraste para um corte entre dois clipes)"><span>Transições</span></button>
+      <button class="rail-btn" data-view="anims" data-icon="anim" title="Animações de entrada, saída e combo (arraste para um clipe)"><span>Animações</span></button>
+      <button class="rail-btn" data-view="effects" data-icon="sparkles" title="Efeitos e filtros"><span>Efeitos</span></button>
+      <div class="rail-sep"></div>
+      <button class="rail-btn" data-action="export" data-icon="upload" title="Exportar vídeo"><span>Exportar</span></button>
+    </nav>
+
+    <section class="card side-panel" id="leftPanel"></section>
+    <div class="splitter v" id="splitL" data-split="left" title="Arraste para redimensionar · duplo clique: tamanho padrão"></div>
+
+    <section class="card preview" id="previewCard">
+      <div class="stage" id="stage">
+        <canvas id="previewCanvas"></canvas>
+        <div class="stage-empty" id="stageEmpty">
+          <div class="stage-empty-icon" data-icon="film"></div>
+          <h3>Comece seu projeto</h3>
+          <p>Importe vídeos, fotos ou músicas — ou arraste os arquivos para a janela.</p>
+          <button class="btn btn-primary" id="emptyImportBtn" data-icon="upload">Importar mídia</button>
+        </div>
+      </div>
+      <div class="player-bar">
+        <button class="pb-btn" id="pbStart" title="Voltar ao início (Home)" data-icon="skipBack"></button>
+        <button class="pb-btn pb-play" id="pbPlay" title="Reproduzir / pausar (Espaço)"></button>
+        <span class="pb-time"><span id="pbCur">00:00.0</span><span class="pb-dim"> / <span id="pbDur">00:00.0</span></span></span>
+        <input type="range" class="pb-seek" id="pbSeek" min="0" max="1000" step="1" value="0" aria-label="Posição" />
+        <div class="pb-select" title="Proporção do vídeo">
+          <select id="pbAspect" aria-label="Proporção">
+            <option value="16:9">16:9</option>
+            <option value="9:16">9:16</option>
+            <option value="1:1">1:1</option>
+            <option value="4:3">4:3</option>
+            <option value="4:5">4:5</option>
+          </select>
+          <span data-icon="chevronDown"></span>
+        </div>
+        <div class="pb-select" title="Qualidade da pré-visualização (não afeta o vídeo exportado)">
+          <select id="pbQuality" aria-label="Qualidade da prévia">
+            <option value="1">Prévia HD</option>
+            <option value="0.7">Prévia média</option>
+            <option value="0.5">Prévia leve</option>
+          </select>
+          <span data-icon="chevronDown"></span>
+        </div>
+        <button class="pb-btn" id="pbFull" title="Tela cheia" data-icon="maximize"></button>
+        <div class="pb-volume">
+          <button class="pb-btn" id="pbMute" title="Som da pré-visualização"></button>
+          <input type="range" id="pbVol" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
+        </div>
+      </div>
+    </section>
+    <div class="splitter v" id="splitR" data-split="right" title="Arraste para redimensionar · duplo clique: tamanho padrão"></div>
+
+    <aside class="card inspector" id="inspector"></aside>
+
+    <div class="splitter h" id="splitT" data-split="timeline" title="Arraste para aumentar a linha do tempo · duplo clique: tamanho padrão"></div>
+
+    <section class="card timeline" id="timeline">
+      <div class="tl-toolbar">
+        <button class="tool-btn icon-only" id="tbUndo" title="Desfazer (Ctrl+Z)" data-icon="undo"></button>
+        <button class="tool-btn icon-only" id="tbRedo" title="Refazer (Ctrl+Y)" data-icon="redo"></button>
+        <span class="tool-sep"></span>
+        <button class="tool-btn" id="tbSplit" title="Dividir no cursor (S)" data-icon="scissors">Dividir</button>
+        <button class="tool-btn" id="tbDelete" title="Excluir selecionado (Delete)" data-icon="trash">Excluir</button>
+        <button class="tool-btn" id="tbDuplicate" title="Duplicar (Ctrl+D)" data-icon="copy">Duplicar</button>
+        <span class="tool-sep"></span>
+        <button class="tool-btn" id="tbCrop" title="Enquadrar e cortar a imagem" data-icon="crop">Enquadrar</button>
+        <button class="tool-btn" id="tbSpeed" title="Velocidade do clipe" data-icon="gauge">Velocidade</button>
+        <button class="tool-btn" id="tbAdjust" title="Ajustes de cor" data-icon="sliders">Ajustar</button>
+        <span class="tool-sep"></span>
+        <button class="tool-btn" id="tbKeyframe" title="Adicionar/remover keyframe no cursor (K)" data-icon="diamond">Keyframe</button>
+        <button class="tool-btn" id="tbFreeze" title="Congelar o quadro atual por 3 segundos" data-icon="snowflake">Congelar</button>
+        <button class="tool-btn" id="tbExtract" title="Extrair o áudio do clipe de vídeo para a trilha de áudio" data-icon="music">Extrair áudio</button>
+        <div class="tool-spacer"></div>
+        <button class="tool-btn icon-only round" id="tbZoomOut" title="Diminuir zoom (-)" data-icon="minus"></button>
+        <input type="range" class="zoom-range" id="tbZoom" min="0" max="100" step="0.5" aria-label="Zoom da linha do tempo" />
+        <button class="tool-btn icon-only round" id="tbZoomIn" title="Aumentar zoom (+)" data-icon="plus"></button>
+        <button class="tool-btn icon-only" id="tbFit" title="Ajustar tudo à tela" data-icon="fit"></button>
+      </div>
+      <div class="tl-main">
+        <div class="tl-heads" id="tlHeads">
+          <div class="tl-head-ruler"></div>
+          <div class="tl-heads-clip"><div class="tl-heads-inner" id="tlHeadsInner"></div></div>
+        </div>
+        <div class="tl-view" id="tlView">
+          <canvas class="tl-ruler" id="tlRuler"></canvas>
+          <div class="tl-scroll" id="tlScroll">
+            <div class="tl-content" id="tlContent">
+              <div class="tl-insert" id="tlInsert"></div>
+            </div>
+          </div>
+          <div class="tl-playhead" id="tlPlayhead"><div class="tl-playhead-knob" title="Arraste para navegar"></div></div>
+          <div class="tl-tip" id="tlTip"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ TELA INICIAL (projetos) ============ -->
+  <section class="home" id="home" aria-label="Seus projetos">
+    <header class="home-top">
+      <div class="brand"><span class="brand-logo home-logo"></span><span class="brand-name">MarkEdit</span></div>
+      <div class="topbar-spacer"></div>
+      <button class="icon-btn" id="homeTheme" title="Alternar tema claro/escuro" data-icon="moon"></button>
+    </header>
+    <div class="home-main">
+      <div class="home-hero">
+        <button class="home-create" id="homeCreate">
+          <span class="home-create-icon" data-icon="plus"></span>
+          <span class="home-create-text"><strong>Criar projeto</strong><small>Comece do zero — ou arraste vídeos e fotos para esta janela</small></span>
+        </button>
+        <button class="home-open" id="homeImport" title="Abrir uma cópia de projeto salva em arquivo (.markedit)">
+          <span data-icon="folderOpen"></span>
+          <span class="home-create-text"><strong>Abrir cópia</strong><small>Arquivo .markedit</small></span>
+        </button>
+        <input type="file" id="homeFile" accept=".markedit" hidden />
+      </div>
+      <div class="home-bar">
+        <h2>Rascunhos <span class="panel-count" id="homeCount"></span></h2>
+        <div class="topbar-spacer"></div>
+        <label class="home-search"><span data-icon="search"></span><input id="homeSearch" placeholder="Buscar projeto" spellcheck="false" autocomplete="off" /></label>
+        <select class="home-sort" id="homeSort" aria-label="Ordenar">
+          <option value="updated">Editados recentemente</option>
+          <option value="created">Criados recentemente</option>
+          <option value="name">Nome</option>
+        </select>
+      </div>
+      <div class="home-grid" id="homeGrid"></div>
+      <p class="home-foot">Os rascunhos ficam salvos automaticamente neste computador, na pasta de dados do app. Para guardar um projeto em outro lugar (ou levar para outro PC), use <strong>Salvar cópia em arquivo</strong> no menu ⋯ do projeto.</p>
+    </div>
+  </section>
+
+  <div class="drop-overlay" id="dropOverlay"><div><span data-icon="upload"></span><span id="dropText">Solte para importar</span></div></div>
+  <div class="toasts" id="toasts"></div>
+  <div class="media-pool" id="mediaPool" aria-hidden="true"></div>
+  <input type="file" id="fileInput" multiple accept="video/*,image/*,audio/*" hidden />
+
+  <script src="js/utils.js"></script>
+  <script src="js/icons.js"></script>
+  <script src="js/desktop.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/anim.js"></script>
+  <script src="js/fx.js"></script>
+  <script src="js/persist.js"></script>
+  <script src="js/media.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/timeline.js"></script>
+  <script src="js/panels.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/projects.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
