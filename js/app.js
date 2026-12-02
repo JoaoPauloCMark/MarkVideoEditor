@@ -41,6 +41,7 @@ const Player = {
     Engine.onFrame = t => this.frame(t);
     new ResizeObserver(() => this.layout()).observe(this.stage);
     this.bindCanvas();
+    this.initHandles();
     this.updatePlay();
     this.updateVol();
     this.layout();
@@ -78,6 +79,118 @@ const Player = {
     Timeline.updatePlayhead();
     Timeline.follow();
     if (t !== this._lt) { this._lt = t; Panels.syncLive(); }
+    this.updateHandles();
+  },
+
+  /* ----- Alças do item selecionado na prévia (como no CapCut): os cantos mudam o tamanho, a bolinha de baixo gira ----- */
+  initHandles() {
+    const wrap = h('div', { class: 'pv-handles', id: 'pvHandles', hidden: '' });
+    this.hCorners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => {
+      const el = h('div', { class: 'pvh corner', title: 'Arraste para aumentar ou diminuir' });
+      el._s = [sx, sy];
+      el.addEventListener('pointerdown', e => this.startHandle(e, 'scale'));
+      return el;
+    });
+    this.hRot = h('div', { class: 'pvh rot', title: 'Arraste para girar (encaixa em 0°, 90° e 180°)' }, Icons.el('rotateCw', 12));
+    this.hRot.addEventListener('pointerdown', e => this.startHandle(e, 'rotate'));
+    this.hTip = h('div', { class: 'pvh-tip' });
+    wrap.append(...this.hCorners, this.hRot, this.hTip);
+    this.stage.append(wrap);
+    this.hWrap = wrap;
+  },
+  updateHandles() {
+    const f = Engine.selFrame;
+    const show = !!f && (this.hDrag || (!Engine.playing && !Exporter.busy && !App.picker && !Home.open));
+    if (!show) { if (!this.hWrap.hidden) this.hWrap.hidden = true; return; }
+    const cv = this.canvas;
+    const cr = cv.getBoundingClientRect(), sr = this.stage.getBoundingClientRect();
+    if (!cr.width || !cv.width) return;
+    const k = cr.width / cv.width, ox = cr.left - sr.left, oy = cr.top - sr.top;
+    const cos = Math.cos(f.rot), sin = Math.sin(f.rot);
+    const at = (x, y) => [ox + (f.cx + x * cos - y * sin) * k, oy + (f.cy + x * sin + y * cos) * k];
+    // fora da área visível (clipe ampliado além da tela), a alça fica na borda para continuar ao alcance
+    const put = (el, [x, y]) => {
+      el.style.left = U.clamp(x, 8, sr.width - 8).toFixed(1) + 'px';
+      el.style.top = U.clamp(y, 8, sr.height - 8).toFixed(1) + 'px';
+    };
+    for (const el of this.hCorners) {
+      const [sx, sy] = el._s;
+      put(el, at(sx * f.hw, sy * f.hh));
+      const vx = sx * f.hw * cos - sy * f.hh * sin, vy = sx * f.hw * sin + sy * f.hh * cos;
+      const ang = ((((Math.atan2(vy, vx) * 180) / Math.PI) % 180) + 180) % 180;
+      el.style.cursor = ang < 22.5 || ang >= 157.5 ? 'ew-resize' : ang < 67.5 ? 'nwse-resize' : ang < 112.5 ? 'ns-resize' : 'nesw-resize';
+    }
+    const [bx, by] = at(0, f.hh);
+    put(this.hRot, [bx - sin * 24, by + cos * 24]);
+    if (this.hWrap.hidden) this.hWrap.hidden = false;
+  },
+  startHandle(e, kind) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const f = Engine.selFrame;
+    if (!f) return;
+    const type = f.type;
+    const c = Store.list(type).find(x => x.id === f.id);
+    if (!c) return;
+    const prop = kind === 'rotate' ? 'rotate' : type === 'text' ? 'scale' : 'zoom';
+    const ctx = Panels.kfCtx(type, c);
+    if (KF.has(c, prop) && !ctx.inside) { Panels.outsideToast(); return; }
+    const cv = this.canvas;
+    const toC = ev => { const r = cv.getBoundingClientRect(); return [((ev.clientX - r.left) * cv.width) / r.width, ((ev.clientY - r.top) * cv.height) / r.height]; };
+    const [x0, y0] = toC(e);
+    const cx = f.cx, cy = f.cy;
+    const d0 = Math.max(4, Math.hypot(x0 - cx, y0 - cy)), a0 = Math.atan2(y0 - cy, x0 - cx);
+    const v0 = KF.value(c, prop, ctx.k);
+    const orig = v0 == null ? (prop === 'rotate' ? 0 : 1) : v0;
+    const el = e.currentTarget;
+    let moved = false;
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignora */ }
+    this.hDrag = true;
+    document.body.classList.add('pv-handle-drag');
+    if (Engine.playing) Engine.pause();
+    const mv = ev => {
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 2) return;
+      if (!moved) { moved = true; Store.checkpoint(); }
+      const [x, y] = toC(ev);
+      let v, tip;
+      if (kind === 'scale') {
+        // muda o tamanho a partir do centro, na proporção da distância até ele
+        v = U.clamp((orig * Math.hypot(x - cx, y - cy)) / d0, 0.05, type === 'text' ? 8 : 6);
+        if (Math.abs(v - 1) < 0.02) v = 1;
+        tip = Math.round(v * 100) + '%';
+      } else {
+        v = orig + ((Math.atan2(y - cy, x - cx) - a0) * 180) / Math.PI;
+        v = ((((v + 180) % 360) + 360) % 360) - 180;
+        const snap = Math.round(v / 90) * 90;
+        if (Math.abs(v - snap) < 4) v = snap;
+        if (v <= -180) v = 180;
+        tip = Math.round(v) + '°';
+      }
+      KF.set(c, prop, ctx.k, v, ctx.eps);
+      this.handleTip(ev, tip);
+      Store.changed('preview-drag');
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', mv);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      this.hDrag = false;
+      document.body.classList.remove('pv-handle-drag');
+      this.hTip.style.display = 'none';
+      if (moved) Store.changed('timeline');
+    };
+    el.addEventListener('pointermove', mv);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  },
+  handleTip(ev, text) {
+    const sr = this.stage.getBoundingClientRect();
+    const t = this.hTip;
+    t.textContent = text;
+    t.style.display = 'block';
+    t.style.left = U.clamp(ev.clientX - sr.left + 14, 4, sr.width - 60) + 'px';
+    t.style.top = U.clamp(ev.clientY - sr.top - 28, 4, sr.height - 24) + 'px';
   },
 
   updatePlay() {
@@ -105,22 +218,20 @@ const Player = {
       const r = cv.getBoundingClientRect();
       return [((e.clientX - r.left) * cv.width) / r.width, ((e.clientY - r.top) * cv.height) / r.height, r];
     };
+    const inside = (b, x, y) => {
+      const dx = x - b.cx, dy = y - b.cy;
+      const cs = Math.cos(-b.rot), sn = Math.sin(-b.rot);
+      return Math.abs(dx * cs - dy * sn) <= b.hw && Math.abs(dx * sn + dy * cs) <= b.hh;
+    };
     const hitText = (x, y) => {
       const bs = Engine.textBoxes;
-      for (let i = bs.length - 1; i >= 0; i--) {
-        const b = bs[i];
-        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
-      }
+      for (let i = bs.length - 1; i >= 0; i--) if (inside(bs[i], x, y)) return bs[i];
       return null;
     };
     const hitClip = (x, y) => {
       const bs = Engine.clipBoxes || [];
       const order = [...bs.filter(b => b.type === 'overlay').reverse(), ...bs.filter(b => b.type === 'video')];
-      for (const b of order) {
-        const dx = x - b.cx, dy = y - b.cy;
-        const cs = Math.cos(-b.rot), sn = Math.sin(-b.rot);
-        if (Math.abs(dx * cs - dy * sn) <= b.hw && Math.abs(dx * sn + dy * cs) <= b.hh) return b;
-      }
+      for (const b of order) if (inside(b, x, y)) return b;
       return null;
     };
     const hitAny = (x, y) => {
@@ -134,7 +245,7 @@ const Player = {
       if (App.picker) { cv.style.cursor = 'crosshair'; return; }
       const [x, y] = toCanvas(e);
       const hh = hitAny(x, y);
-      cv.style.cursor = hh && (hh.type !== 'video' || Store.isSel('video', hh.id)) ? 'move' : 'default';
+      cv.style.cursor = hh && (hh.type === 'text' || Store.isSel(hh.type, hh.id)) ? 'move' : 'default';
     });
     cv.addEventListener('pointerdown', e => {
       if (e.button !== 0 || Exporter.busy) return;
@@ -154,8 +265,8 @@ const Player = {
         Store.select(it ? 'video' : null, it ? it.clip.id : null);
         return;
       }
-      // clipe da trilha principal: o primeiro clique só seleciona (evita mover sem querer)
-      if (hit.type === 'video' && !Store.isSel('video', hit.id)) { Store.select('video', hit.id); return; }
+      // vídeo ou foto (trilha principal ou camada): o primeiro clique só seleciona (evita mover sem querer)
+      if (hit.type !== 'text' && !Store.isSel(hit.type, hit.id)) { Store.select(hit.type, hit.id); return; }
       e.preventDefault();
       Store.select(hit.type, hit.id);
       const c = Store.getSel();

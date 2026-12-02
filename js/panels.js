@@ -237,7 +237,7 @@ const Panels = {
         h('div', { class: 'media-actions' },
           h('button', { class: 'mini-btn del', title: 'Remover da biblioteca', onclick: e => { e.stopPropagation(); this.removeMedia(m); } }, Icons.el('trash', 14)),
           m.type === 'video' ? h('button', { class: 'mini-btn aud', title: 'Extrair o áudio para a biblioteca (WAV)', onclick: e => { e.stopPropagation(); Media.audioFor(m); } }, Icons.el('music', 13)) : null,
-          m.type !== 'audio' ? h('button', { class: 'mini-btn ovl', title: 'Sobrepor no cursor (picture-in-picture)', onclick: e => { e.stopPropagation(); Store.addOverlay(m, Engine.time); } }, Icons.el('layers', 14)) : null,
+          m.type !== 'audio' ? h('button', { class: 'mini-btn ovl', title: 'Colocar numa camada acima do vídeo, no cursor', onclick: e => { e.stopPropagation(); Store.addOverlay(m, Engine.time); } }, Icons.el('layers', 14)) : null,
           h('button', { class: 'mini-btn add', title: 'Adicionar à linha do tempo', onclick: e => { e.stopPropagation(); this.addMedia(m); } }, Icons.el('plus', 16)))),
       h('div', { class: 'media-name' }, m.name));
     this.bindDrag(card, m);
@@ -697,7 +697,7 @@ const Panels = {
         m && m.type === 'video' ? h('button', { class: 'btn btn-outline btn-sm', title: 'Separar o som para a trilha de áudio', onclick: () => Store.extractAudio() }, Icons.el('music', 16), 'Extrair áudio') : null,
         h('button', {
           class: 'btn btn-outline btn-sm',
-          title: type === 'video' ? 'Mover para a trilha Sobrepor (picture-in-picture)' : 'Mover para a trilha principal',
+          title: type === 'video' ? 'Mover para uma camada acima da trilha principal' : 'Mover para a trilha principal',
           onclick: () => Store.toggleOverlay(),
         }, Icons.el('layers', 16), type === 'video' ? 'Sobrepor' : 'Principal')) : null);
   },
@@ -860,7 +860,7 @@ const Panels = {
           class: 'btn btn-ghost btn-sm', style: 'margin-top:8px',
           onclick: () => {
             Store.checkpoint();
-            Object.assign(c, { fit: 'fit', zoom: type === 'overlay' && !isComp ? 0.5 : 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false, opacity: 1 });
+            Object.assign(c, { fit: 'fit', zoom: 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false, opacity: 1 });
             for (const p of KF.PROPS[type]) if (c.kf) delete c.kf[p];
             Store.changed('timeline');
           },

@@ -213,12 +213,18 @@ const Store = {
       in: 0, out: m.type === 'image' ? 5 : m.duration,
     });
   },
+  /** Clipe numa camada: mesmo tamanho e posição de um clipe da trilha principal (a camada é só outra faixa da edição) */
   newOverlayClip(m, start) {
     return this.normalizeVideo({
       id: U.uid('o'), mediaId: m.id, start: Math.max(0, start || 0),
       in: 0, out: m.type === 'image' ? 5 : m.duration,
-      zoom: 0.5, x: 0.2, y: -0.18, layer: 0,
+      layer: 0,
     });
+  },
+  /** Tamanho automático que as versões anteriores davam a quem ia para uma camada (miniatura no canto) */
+  isOldPip(c) {
+    const kf = ['zoom', 'x', 'y'].some(p => KF.has(c, p));
+    return !kf && Math.abs((c.zoom || 1) - 0.5) < 1e-6 && Math.abs((c.x || 0) - 0.2) < 1e-6 && Math.abs((c.y || 0) + 0.18) < 1e-6;
   },
   newAudioClip(m, start) {
     return this.normalizeAudio({ id: U.uid('a'), mediaId: m.id, start: Math.max(0, start || 0), in: 0, out: m.duration });
@@ -399,6 +405,8 @@ const Store = {
     delete c.start;
     delete c.layer;
     c.blend = 'normal';
+    // clipe que só estava pequeno por causa do tamanho automático antigo volta a ocupar a tela
+    if (this.isOldPip(c)) Object.assign(c, { zoom: 1, x: 0, y: 0 });
     const V = this.state.video;
     V.splice(U.clamp(index, 0, V.length), 0, c);
     this.sel = { type: 'video', id: c.id };

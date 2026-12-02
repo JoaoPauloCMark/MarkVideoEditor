@@ -123,6 +123,7 @@ const Engine = {
   onFrame: null, onEnd: null, onHold: null, onExportFrame: null,
   textBoxes: [],
   clipBoxes: [],
+  selFrame: null,       // caixa do item selecionado neste quadro (as alças da prévia usam: js/app.js)
   _preview: false,
 
   init(canvas) {
@@ -364,7 +365,7 @@ const Engine = {
         if (lead > 0 && lead < 2.5) this.seekEl(p.el, U.clamp(Speed.srcAt(c, -inH), 0, Math.max(0, md - 0.05)));
       }
     }
-    // trilha de sobreposição (picture-in-picture)
+    // camadas acima da trilha principal
     for (const c of Store.state.overlay) {
       const m = Store.media(c.mediaId);
       if (!m) continue;
@@ -525,22 +526,37 @@ const Engine = {
         this.applyEffect(ctx, W, H, t, x.c);
       }
     }
-    if (preview && Store.sel && (Store.sel.type === 'video' || Store.sel.type === 'overlay')) {
-      const b = this.clipBoxes.find(x => x.id === Store.sel.id);
-      if (b) {
-        const k = Math.max(1, W / 900);
-        ctx.save();
-        ctx.translate(b.cx, b.cy);
-        ctx.rotate(b.rot);
-        ctx.setLineDash([7 * k, 5 * k]);
-        ctx.lineWidth = 2 * k;
-        ctx.strokeStyle = '#3b82f6';
-        ctx.strokeRect(-b.hw, -b.hh, b.hw * 2, b.hh * 2);
-        ctx.restore();
-      }
-    }
+    if (preview) this.drawSelection(ctx, W);
     this._preview = false;
     this._transp = prevTransp;
+  },
+
+  /** Contorno tracejado dos itens selecionados que aparecem neste quadro; o único selecionado ganha as alças */
+  drawSelection(ctx, W) {
+    this.selFrame = null;
+    if (!Store.selection.length) return;
+    const frames = [];
+    for (const x of Store.selection) {
+      const b = x.type === 'text' ? this.textBoxes.find(y => y.id === x.id)
+        : x.type === 'video' || x.type === 'overlay' ? this.clipBoxes.find(y => y.id === x.id) : null;
+      if (b) frames.push(b);
+    }
+    const k = Math.max(1, W / 900);
+    for (const b of frames) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.filter = 'none';
+      ctx.translate(b.cx, b.cy);
+      ctx.rotate(b.rot);
+      ctx.setLineDash([7 * k, 5 * k]);
+      ctx.lineWidth = 2 * k;
+      ctx.strokeStyle = '#3b82f6';
+      ctx.strokeRect(-b.hw, -b.hh, b.hw * 2, b.hh * 2);
+      ctx.restore();
+    }
+    if (Store.selection.length === 1 && frames.length === 1) this.selFrame = frames[0];
   },
 
   /** Quadro do conteúdo de um clipe composto no tempo ti (tempo de dentro dele), do tamanho do canvas de destino */
@@ -723,6 +739,16 @@ const Engine = {
       ctx.filter = 'none';
       ctx.globalCompositeOperation = 'soft-light';
       ctx.fillStyle = pre.tint;
+      ctx.fillRect(-iw / 2, -ih / 2, iw, ih);
+    }
+    const vg = c.adjust && c.adjust.vignette;
+    if (vg > 0 && it.overlay && !(c.chroma && c.chroma.on)) {
+      // numa camada a vinheta fica dentro do próprio clipe (ele pode estar menor, girado ou com mesclagem)
+      ctx.filter = 'none';
+      const g = ctx.createRadialGradient(0, 0, Math.min(iw, ih) * 0.3, 0, 0, Math.hypot(iw, ih) / 2);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, `rgba(0,0,0,${(0.9 * vg).toFixed(3)})`);
+      ctx.fillStyle = g;
       ctx.fillRect(-iw / 2, -ih / 2, iw, ih);
     }
     ctx.restore();
@@ -967,8 +993,7 @@ const Engine = {
     sc *= kscale;
     const cx = kv('x', 0.5) * W, cy = kv('y', 0.5) * H;
     const hw = (bw / 2 + pad) * kscale, hh = (bh / 2 + pad) * kscale;
-    const box = { id: c.id, x: cx - hw, y: cy - hh, w: hw * 2, h: hh * 2 };
-    if (preview) this.textBoxes.push(box);
+    if (preview) this.textBoxes.push({ id: c.id, type: 'text', cx, cy, hw, hh, rot: (krot * Math.PI) / 180, x: cx - hw, y: cy - hh, w: hw * 2, h: hh * 2 });
 
     if (a > 0.002) {
       ctx.translate(cx, cy + dy);
@@ -1017,15 +1042,5 @@ const Engine = {
       });
     }
     ctx.restore();
-
-    if (preview && Store.isSel('text', c.id)) {
-      const k = Math.max(1, W / 900);
-      ctx.save();
-      ctx.setLineDash([7 * k, 5 * k]);
-      ctx.lineWidth = 2 * k;
-      ctx.strokeStyle = '#3b82f6';
-      ctx.strokeRect(box.x, box.y, box.w, box.h);
-      ctx.restore();
-    }
   },
 };

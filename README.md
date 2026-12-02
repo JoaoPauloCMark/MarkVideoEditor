@@ -38,14 +38,14 @@ O app abre numa **tela inicial**, como a do CapCut, com todos os seus projetos.
 
 | Área | Recursos |
 |---|---|
-| **Mídia** | Importar vídeos, fotos e músicas (botão, ou arrastar para a janela). Adicionar à linha do tempo, sobrepor (PiP) ou extrair o áudio, direto do card. |
+| **Mídia** | Importar vídeos, fotos e músicas (botão, ou arrastar para a janela). Adicionar à linha do tempo, colocar numa camada ou extrair o áudio, direto do card. |
 | **Linha do tempo** | Como no CapCut: **camadas** acima da trilha principal (quantas quiser) para vídeos, fotos, textos e efeitos, mais a trilha de áudio. **Seleção múltipla** (Ctrl + clique ou arrastar uma caixa no vazio), **clipe composto** (agrupar vários itens num clipe só), arrastar **entre camadas**, aparar, dividir, duplicar, desfazer/refazer, zoom (Ctrl + roda) e **menu do botão direito** em qualquer item. |
 | **Transições** | 16 transições renderizadas na GPU: Dissolver, Fade para preto, Fade para branco, Desfoque, Zoom in/out, Girar, Empurrar, Deslizar, Chicote, Cortina, Círculo, Flash, Glitch, Pixelizar e Partículas. **Arraste** do painel até o corte entre dois clipes. |
 | **Animações** | Como no CapCut: **Entrada** (14), **Saída** (14) e **Combo** (9, durante o clipe todo), com prévia animada ao passar o mouse. **Arraste** até qualquer clipe ou use a aba Animação do inspetor. Na linha do tempo, uma faixa azul mostra onde cada animação acontece. |
 | **Efeitos de vídeo** | 19 efeitos que ficam numa camada e valem para **tudo o que está abaixo dela**: fades do/para preto e branco, Flash e Zoom no ritmo da música, Luz quente, Tremor, Desfoque, Foco central, Glitch, Separação RGB, Pixelizar, Contorno neon, VHS, Filme antigo, Cinema, Espelho e Caleidoscópio. Botões rápidos **Fade no início** e **Fade no final**. |
 | **Filtros e ajustes** | 12 filtros, mais brilho, contraste, saturação, matiz, desfoque e vinheta. |
 | **Keyframes** | Anime posição, zoom, rotação, opacidade e volume (◆ ou tecla **K**), com curvas de suavização. |
-| **Sobrepor** | Vídeo ou foto sobre o vídeo, numa camada (a de cima aparece na frente). Cada camada é livre no tempo: pode haver espaços entre os itens, mas eles não se encavalam. Modos de mesclagem e **chroma key** (fundo verde/azul, com conta-gotas). |
+| **Sobrepor** | Vídeo ou foto numa camada acima da trilha principal (a de cima aparece na frente). O clipe entra no mesmo tamanho que teria na trilha principal; a camada só não precisa ser contínua: pode haver espaços entre os itens, mas eles não se encavalam. Modos de mesclagem e **chroma key** (fundo verde/azul, com conta-gotas). |
 | **Áudio** | **Extrair áudio** de qualquer vídeo: vira um arquivo WAV na biblioteca e vai para a trilha de áudio. Também há volume, fades, batidas automáticas (sincronizar cortes com a música) e download do áudio. |
 | **Formatos** | 16:9, 9:16 (Reels/TikTok), 1:1, 4:3 e 4:5, com fundo desfocado opcional. |
 | **Exportar** | MP4 (H.264/AAC) ou WebM, em 480p, 720p ou 1080p. |
@@ -80,6 +80,13 @@ Junta vários itens da linha do tempo num **clipe só**, como no CapCut. Ele se 
 - **Desagrupar:** **Ctrl + Shift + G**, o botão **Desagrupar** ou *Desfazer clipe composto* no botão direito. Os itens voltam para os mesmos lugares. Se o clipe composto foi aparado, o trecho escondido é cortado. Ajustes feitos no próprio clipe composto (zoom, filtro, velocidade, animação) não passam para os itens.
 - Dá para colocar um clipe composto dentro de outro. A barra **Voltar** mostra o caminho e leva a qualquer nível.
 - Um efeito dentro do clipe composto vale só para o que está dentro dele.
+
+## Mexer direto na prévia
+
+- **Clique** num vídeo, foto ou texto na prévia para selecionar; **arraste** para mudar de lugar.
+- **Cantos:** arraste uma das alças dos cantos para aumentar ou diminuir (a partir do centro).
+- **Girar:** arraste a bolinha abaixo do item; ela encaixa em 0°, 90° e 180°.
+- A rodinha do mouse sobre o item selecionado também muda o tamanho. Com keyframes, as alças criam ou atualizam o keyframe no cursor.
 
 ## Interface ajustável
 

@@ -649,6 +649,19 @@ body.dragging-files .drop-overlay { display: grid; }
 .media-pool { position: fixed; left: 0; top: 0; width: 2px; height: 2px; overflow: hidden; opacity: 0; pointer-events: none; z-index: -1; }
 .media-pool video { width: 2px; height: 2px; }
 .pick-mode #previewCanvas { cursor: crosshair !important; }
+/* alças do item selecionado na prévia */
+.pv-handles { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.pv-handles[hidden] { display: none; }
+.pvh { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); pointer-events: auto; touch-action: none; }
+.pvh.corner { width: 12px; height: 12px; background: #fff; border: 2px solid #3b82f6; border-radius: 3px; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
+.pvh.corner::before { content: ''; position: absolute; inset: -7px; }
+.pvh.rot { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 2px solid #3b82f6; color: #2563eb; display: grid; place-items: center; cursor: grab; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
+.pvh.rot::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
+.pvh.rot .ico { width: 12px; height: 12px; }
+.pvh:hover { background: #dbeafe; }
+.pv-handle-drag, .pv-handle-drag * { user-select: none; }
+.pv-handle-drag .pvh.rot { cursor: grabbing; }
+.pvh-tip { position: absolute; display: none; pointer-events: none; padding: 2px 7px; border-radius: 5px; background: rgba(15, 23, 42, .88); color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* telas estreitas: barra de ferramentas só com ícones */
 @media (max-width: 1360px) {
