@@ -266,6 +266,7 @@ const App = {
     Panels.stopPreview();
     Engine.disposeAll();
     Popover.close();
+    this._zoomStack = [];
     Store.reset();
   },
   enterEditor(id) {
@@ -310,6 +311,11 @@ const App = {
   onChange(src) {
     Engine.dirty = true;
     if (src === 'preview-drag') { Persist.saveSoon(); Panels.syncLive(); return; }
+    if (src === 'scope') {
+      // entrou ou saiu de um clipe composto: o cursor vai para o mesmo ponto do vídeo
+      Engine.pause();
+      Engine.seek(Store._enterTime || 0);
+    }
     if (Persist.currentId) document.title = `${Store.state.project.name || 'Sem título'} · MarkEdit`;
     if (src === 'inspector') Panels.syncLive();
     if (src !== 'select' && src !== 'frames' && src !== 'inspector') Engine.gc();
@@ -322,8 +328,30 @@ const App = {
       Panels.renderLeftSoon();
     }
     if (src !== 'select' && src !== 'frames') Persist.saveSoon();
-    if (src === 'project' || src === 'history') Player.layout();
+    if (src === 'project' || src === 'history' || src === 'scope') Player.layout();
+    if (src === 'scope' || src === 'history') this.scopeZoom();
     this.refresh();
+  },
+  /** Ao abrir um clipe composto, a linha do tempo mostra o conteúdo todo; ao voltar, o zoom de antes */
+  scopeZoom() {
+    const depth = Store.path.length;
+    const st = this._zoomStack || (this._zoomStack = []);
+    if (depth === st.length) return;
+    if (depth > st.length) {
+      while (st.length < depth) st.push({ pps: Timeline.pps, sl: Timeline.scroll.scrollLeft });
+      Timeline.zoomFit();
+    } else {
+      let z = null;
+      while (st.length > depth) z = st.pop();
+      if (z) {
+        Timeline.pps = z.pps;
+        Timeline._render();
+        Timeline.scroll.scrollLeft = z.sl;
+        Timeline.drawRuler();
+        Timeline.updatePlayhead();
+        Timeline.syncZoomSlider();
+      }
+    }
   },
 
   refresh() {
@@ -332,6 +360,16 @@ const App = {
     const hasSel = Store.selection.length > 0;
     $('#tbDelete').disabled = !hasSel;
     $('#tbDuplicate').disabled = !hasSel;
+    const gb = $('#tbGroup');
+    const comp = Store.selComp();
+    const canGroup = Store.selection.some(x => x.type !== 'audio');
+    gb.disabled = !comp && !canGroup;
+    const gk = comp ? 'ungroup' : 'group';
+    if (gb.dataset.mode !== gk) {
+      gb.dataset.mode = gk;
+      gb.replaceChildren(Icons.el(gk, 15), comp ? 'Desagrupar' : 'Agrupar');
+      gb.title = comp ? 'Desfazer o clipe composto: os itens voltam para a linha do tempo (Ctrl+Shift+G)' : 'Agrupar os itens selecionados num clipe composto (Ctrl+G)';
+    }
     $('#tbSplit').disabled = Store.isEmpty();
     $('#stageEmpty').hidden = !Store.isEmpty();
     const pn = $('#projectName');
@@ -403,6 +441,7 @@ const App = {
     $('#tbSplit').addEventListener('click', () => Store.split(Engine.time));
     $('#tbDelete').addEventListener('click', () => Store.deleteSel());
     $('#tbDuplicate').addEventListener('click', () => Store.duplicateSel());
+    $('#tbGroup').addEventListener('click', () => this.groupToggle());
     $('#tbCrop').addEventListener('click', () => {
       if (!this.ensureVideoSel()) return;
       Store.ui.tab.video = 'video';
@@ -419,6 +458,18 @@ const App = {
     $('#tbKeyframe').addEventListener('click', () => this.keyframe());
     $('#tbFreeze').addEventListener('click', () => this.freezeFrame());
     $('#tbExtract').addEventListener('click', () => Store.extractAudio());
+  },
+
+  /** Agrupar (clipe composto) ou, com um clipe composto selecionado, desagrupar */
+  groupToggle() {
+    const c = Store.selComp();
+    if (c) Store.ungroup(Store.sel.type, c.id);
+    else Store.groupSel();
+  },
+  ungroupSel() {
+    const c = Store.selComp();
+    if (c) Store.ungroup(Store.sel.type, c.id);
+    else U.toast('Selecione um clipe composto para desagrupar', 'info');
   },
 
   /** Botão de keyframe (como no CapCut): marca posição, zoom, rotação e opacidade no cursor */
@@ -533,11 +584,12 @@ const App = {
 
   speedMenu(anchor) {
     let c = Store.getSel();
-    const ok = c && (Store.sel.type === 'audio' || (Store.sel.type === 'video' && Store.media(c.mediaId).type === 'video'));
+    const hasSpeed = x => ['video', 'compound'].includes(Store.media(x.mediaId).type);
+    const ok = c && (Store.sel.type === 'audio' || ((Store.sel.type === 'video' || Store.sel.type === 'overlay') && hasSpeed(c)));
     if (!ok) {
       if (!this.ensureVideoSel()) return;
       c = Store.getSel();
-      if (Store.media(c.mediaId).type !== 'video') {
+      if (!hasSpeed(c)) {
         U.toast('Fotos não têm velocidade — ajuste a duração no painel à direita', 'info');
         return;
       }
@@ -576,12 +628,21 @@ const App = {
       if (ctrl && lower === 'd') { e.preventDefault(); Store.duplicateSel(); return; }
       if (ctrl && lower === 's') { e.preventDefault(); Persist.save().then(() => U.toast('Projeto salvo nos rascunhos (ele também é salvo sozinho)', 'success')); return; }
       if (ctrl && lower === 'a') { e.preventDefault(); Store.selectAll(); return; }
+      // clipe composto: Ctrl+G (ou Alt+G, como no CapCut) agrupa; com Shift, desagrupa
+      if ((ctrl || e.altKey) && lower === 'g') { e.preventDefault(); if (e.shiftKey) this.ungroupSel(); else this.groupToggle(); return; }
       if ((ctrl && lower === 'b') || (!ctrl && !e.altKey && lower === 's')) { e.preventDefault(); Store.split(Engine.time); return; }
       if (k === 'Delete' || k === 'Backspace') {
         if (Store.selection.length) { e.preventDefault(); Store.deleteSel(); }
         return;
       }
-      if (k === 'Escape') { if (this.picker) { this.endPick(); return; } Popover.close(); Store.select(null); return; }
+      if (k === 'Escape') {
+        if (this.picker) { this.endPick(); return; }
+        if (Popover.el) { Popover.close(); return; }
+        // sem nada selecionado, Esc sai do clipe composto aberto
+        if (!Store.selection.length && Store.path.length) { Store.exitComp(); return; }
+        Store.select(null);
+        return;
+      }
       if (!ctrl && !e.altKey && lower === 'k') { e.preventDefault(); this.keyframe(); return; }
       if (!ctrl && !e.altKey && lower === 'm') { e.preventDefault(); this.addMark(); return; }
       if (tag === 'INPUT') return; // sliders usam as setas

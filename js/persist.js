@@ -169,9 +169,9 @@ const Persist = {
   },
   /** Miniatura do projeto: primeiro quadro do primeiro clipe (como a capa no CapCut) */
   makeThumb() {
-    const s = Store.state;
-    const first = Store.layout()[0];
-    let m = first ? first.media : null;
+    const s = Store.root;
+    const first = Store.atRoot(() => Store.layout()[0]);
+    let m = first ? (first.media.type === 'compound' ? Store.posterMedia(first.clip) : first.media) : null;
     if (!m || !Store.rt(m.id).thumbCanvas) m = s.media.find(x => x.type !== 'audio' && Store.rt(x.id).thumbCanvas) || null;
     if (!m) return this._thumb;
     const key = m.id + ':' + (first ? first.clip.in : 0);
@@ -186,19 +186,19 @@ const Persist = {
     return this._thumb;
   },
   data() {
-    const s = Store.state;
+    const s = Store.root;   // o projeto inteiro, mesmo com um clipe composto aberto
     return JSON.stringify({ v: 3, project: s.project, media: s.media, video: s.video, overlay: s.overlay, text: s.text, audio: s.audio, effects: s.effects });
   },
   async save() {
     const id = this.currentId;
     if (!id || !this.db) return;
     this._pending = false;
-    const s = Store.state;
+    const s = Store.root;
     // um projeto novo e ainda vazio não vira rascunho
-    if (!this._exists && !s.media.length && Store.isEmpty()) { this.status('saved'); return; }
+    if (!this._exists && !s.media.length && Store.atRoot(() => Store.isEmpty())) { this.status('saved'); return; }
     const rec = {
       id, name: s.project.name || 'Sem título', created: this._created || Date.now(), updated: Date.now(),
-      duration: Store.duration(), aspect: s.project.aspect, thumb: this.makeThumb(), data: this.data(),
+      duration: Store.atRoot(() => Store.duration()), aspect: s.project.aspect, thumb: this.makeThumb(), data: this.data(),
     };
     try {
       await this.putProject(rec);
@@ -229,7 +229,7 @@ const Persist = {
     try { data = JSON.parse(rec.data); } catch (e) { data = null; }
     if (!data) { U.toast('Este rascunho está danificado e não pôde ser aberto', 'error'); return false; }
     const close = U.toast(`Abrindo "${rec.name}"…`, 'loading', 0);
-    const s = Store.state;
+    const s = Store.root;
     Object.assign(s.project, data.project || {});
     const missing = [];
     for (const m of data.media || []) {
@@ -250,12 +250,10 @@ const Persist = {
       U.toast(`${missing.length} arquivo(s) não encontrado(s) — foram movidos ou apagados: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? '…' : ''}`, 'error', 7000);
     }
     const has = id => s.media.some(m => m.id === id);
-    s.video = (data.video || []).filter(c => has(c.mediaId)).map(c => Store.normalizeVideo(c));
-    s.overlay = (data.overlay || []).filter(c => has(c.mediaId)).map(c => Store.normalizeVideo(c));
-    s.text = (data.text || []).map(c => Store.normalizeText(c));
-    s.audio = (data.audio || []).filter(c => has(c.mediaId)).map(c => Store.normalizeAudio(c));
-    s.effects = (data.effects || []).filter(e => EFFECT_MAP[e.type]);
+    // os clipes compostos guardam a própria linha do tempo (normalizada junto)
+    Object.assign(s, Store.normalizeScope({ video: data.video, overlay: data.overlay, text: data.text, audio: data.audio, effects: data.effects }, has));
     Store.migrateLayers();
+    Store.pruneComps(s);
     close();
     for (const m of s.media) Media.genFrames(m);
     return true;

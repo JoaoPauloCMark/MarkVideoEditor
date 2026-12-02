@@ -129,6 +129,10 @@ const Engine = {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.layers = [document.createElement('canvas'), document.createElement('canvas')];
+    this._lyr = [this.layers];   // canvases das transições, um par por nível de clipe composto
+    this._compCv = [];           // quadro do conteúdo de cada nível de clipe composto
+    this._depth = 0;
+    this._transp = false;
     this.pool = document.getElementById('mediaPool');
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
@@ -229,7 +233,7 @@ const Engine = {
     this.players.delete(id);
   },
   gc() {
-    const ids = new Set([...Store.state.video, ...Store.state.overlay, ...Store.state.audio].map(c => c.id));
+    const ids = new Set(Store.allClips().map(c => c.id));
     for (const id of [...this.players.keys()]) if (!ids.has(id)) this.dispose(id);
   },
   disposeAll() { for (const id of [...this.players.keys()]) this.dispose(id); },
@@ -316,15 +320,29 @@ const Engine = {
 
   /** Mantém cada elemento de mídia na posição certa para o tempo t */
   sync(t) {
-    const live = this.playing && !this.holding;
-    const L = Store.layout();
     const act = [];
+    this.syncScope(t, this.playing && !this.holding, 1, 1, act, true);
+    this._active = act;
+  },
+  /**
+   * Sincroniza uma linha do tempo (o projeto ou o conteúdo de um clipe composto).
+   * gm e rm multiplicam volume e velocidade (vêm dos clipes compostos de fora); track: conta para "segurar" a reprodução.
+   */
+  syncScope(t, live, gm, rm, act, track) {
+    const L = Store.layout();
     for (let i = 0; i < L.length; i++) {
       const it = L[i];
-      if (it.media.type !== 'video') continue;
       const c = it.clip;
       const inH = it.tin / 2, outH = it.trans / 2;
       const ws = it.start - inH, we = it.end + outH;
+      if (it.media.type === 'compound') {
+        let xf = 1;
+        if (inH > 0 && t < it.start + inH) xf *= U.clamp((t - ws) / (2 * inH), 0, 1);
+        if (outH > 0 && t > it.end - outH) xf *= U.clamp((we - t) / (2 * outH), 0, 1);
+        this.syncComp(c, it.start, it.end, ws, we, t, live, gm, rm, act, track, xf);
+        continue;
+      }
+      if (it.media.type !== 'video') continue;
       if (!this.near(c.id, ws, we, t)) continue;
       const p = this.player(c, it.media);
       const md = it.media.duration;
@@ -336,9 +354,9 @@ const Engine = {
         let g = this.clipGain(c, src, local, it.end - t);
         if (inH > 0 && t < it.start + inH) g *= U.clamp((t - ws) / (2 * inH), 0, 1);
         if (outH > 0 && t > it.end - outH) g *= U.clamp((we - t) / (2 * outH), 0, 1);
-        this.setGain(p, run ? g : 0);
-        this.drive(p.el, ct, run, Speed.rateAt(c, local));
-        act.push(p);
+        this.setGain(p, run ? g * gm : 0);
+        this.drive(p.el, ct, run, Speed.rateAt(c, local) * rm);
+        if (track) act.push(p);
       } else {
         this.setGain(p, 0);
         if (!p.el.paused) p.el.pause();
@@ -349,8 +367,10 @@ const Engine = {
     // trilha de sobreposição (picture-in-picture)
     for (const c of Store.state.overlay) {
       const m = Store.media(c.mediaId);
-      if (!m || m.type !== 'video') continue;
+      if (!m) continue;
       const end = c.start + Speed.dur(c);
+      if (m.type === 'compound') { this.syncComp(c, c.start, end, c.start, end, t, live, gm, rm, act, track, 1); continue; }
+      if (m.type !== 'video') continue;
       if (!this.near(c.id, c.start, end, t)) continue;
       const p = this.player(c, m);
       const md = m.duration;
@@ -359,9 +379,9 @@ const Engine = {
         const src = Speed.srcAt(c, local);
         const ct = U.clamp(src, 0, Math.max(0, md - 0.05));
         const run = live && Math.abs(src - ct) < 1e-6;
-        this.setGain(p, run ? this.clipGain(c, src, local, end - t) : 0);
-        this.drive(p.el, ct, run, Speed.rateAt(c, local));
-        act.push(p);
+        this.setGain(p, run ? this.clipGain(c, src, local, end - t) * gm : 0);
+        this.drive(p.el, ct, run, Speed.rateAt(c, local) * rm);
+        if (track) act.push(p);
       } else {
         this.setGain(p, 0);
         if (!p.el.paused) p.el.pause();
@@ -382,9 +402,9 @@ const Engine = {
         const lt = t - c.start, rt = end - t;
         if (c.fadeIn > 0 && lt < c.fadeIn) g *= U.clamp(lt / c.fadeIn, 0, 1);
         if (c.fadeOut > 0 && rt < c.fadeOut) g *= U.clamp(rt / c.fadeOut, 0, 1);
-        this.setGain(p, live ? g : 0);
-        this.drive(p.el, src, live, sp);
-        act.push(p);
+        this.setGain(p, live ? g * gm : 0);
+        this.drive(p.el, src, live, sp * rm);
+        if (track) act.push(p);
       } else {
         this.setGain(p, 0);
         if (!p.el.paused) p.el.pause();
@@ -392,7 +412,15 @@ const Engine = {
         if (lead > 0 && lead < 2.5) this.seekEl(p.el, c.in);
       }
     }
-    this._active = act;
+  },
+  /** Clipe composto: o tempo de dentro segue o corte e a velocidade dele; o volume dele vale para tudo o que está dentro */
+  syncComp(c, start, end, ws, we, t, live, gm, rm, act, track, xf) {
+    const on = t >= ws && t < we;
+    const local = t - start;
+    const ti = Speed.srcAt(c, local);
+    const g = on ? this.clipGain(c, ti, local, end - t) * xf : 0;
+    const rate = Speed.rateAt(c, U.clamp(local, 0, Math.max(0, end - start)));
+    Store.inScope(Store.view(c.comp), () => this.syncScope(ti, live && on, gm * g, rm * rate, act, track && on));
   },
   /** Só mantém vivos os elementos de mídia perto do cursor (economiza memória e decodificador) */
   near(id, ws, we, t) {
@@ -443,13 +471,19 @@ const Engine = {
     }
   },
 
-  render(ctx, W, H, t, preview) {
+  /** transparent: o fundo fica transparente (conteúdo de um clipe composto numa camada) */
+  render(ctx, W, H, t, preview, transparent) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.filter = 'none';
-    ctx.fillStyle = Store.state.project.bg || '#000';
-    ctx.fillRect(0, 0, W, H);
+    if (transparent) ctx.clearRect(0, 0, W, H);
+    else {
+      ctx.fillStyle = Store.state.project.bg || '#000';
+      ctx.fillRect(0, 0, W, H);
+    }
+    const prevTransp = this._transp;
+    this._transp = !!transparent;
     this._preview = !!preview;
     if (preview) { this.textBoxes = []; this.clipBoxes = []; }
 
@@ -506,6 +540,27 @@ const Engine = {
       }
     }
     this._preview = false;
+    this._transp = prevTransp;
+  },
+
+  /** Quadro do conteúdo de um clipe composto no tempo ti (tempo de dentro dele), do tamanho do canvas de destino */
+  compFrame(c, ti, W, H, transparent) {
+    const d = this._depth + 1;
+    if (d > 8) return null;
+    const cv = this._compCv[d] || (this._compCv[d] = document.createElement('canvas'));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const prevPreview = this._preview, prevTransp = this._transp;
+    this._depth = d;
+    try {
+      Store.inScope(Store.view(c.comp), () => this.render(cv.getContext('2d'), W, H, ti, false, transparent));
+    } catch (e) {
+      console.warn('clipe composto', e);
+    } finally {
+      this._depth = d - 1;
+      this._preview = prevPreview;
+      this._transp = prevTransp;
+    }
+    return cv;
   },
 
   /** Fundo desfocado: o próprio quadro ampliado e borrado atrás do vídeo (barato: reduz, borra e amplia) */
@@ -600,8 +655,9 @@ const Engine = {
 
   drawClip(ctx, W, H, it, t, o) {
     const c = it.clip, m = it.media;
-    let src = this.sourceFor(it);
-    if (!src) return;
+    const isComp = m.type === 'compound';
+    let src = isComp ? null : this.sourceFor(it);
+    if (!src && !isComp) return;
     const lt = t - it.start, rt = it.end - t;
     // valores animados por keyframes (tempo do arquivo de origem)
     const kt = Speed.srcAt(c, lt);
@@ -616,6 +672,12 @@ const Engine = {
     if (span.ex > 0 && rt < span.ex) this.fx(c.exit.type, U.clamp(rt / span.ex, 0, 1), st, W, H, 1);
     if (c.combo && c.combo.type && c.combo.type !== 'none') this.combo(c.combo, U.clamp(lt, 0, it.dur), it.dur, st, W, H);
     if (st.a <= 0.002) return;
+    if (isComp) {
+      // na trilha principal o conteúdo tem o fundo do projeto; numa camada, o fundo é transparente
+      const ti = U.clamp(kt, c.in, Math.max(c.in, Math.min(c.out, m.duration) - 1e-3));
+      src = this.compFrame(c, ti, W, H, !!it.overlay);
+      if (!src) return;
+    }
 
     const iw = m.width || 1, ih = m.height || 1;
     const rot = (((rotDeg || 0) % 360) + 360) % 360;
@@ -682,7 +744,8 @@ const Engine = {
   },
 
   layer(i, W, H) {
-    const L = this.layers[i];
+    const set = this._lyr[this._depth] || (this._lyr[this._depth] = [document.createElement('canvas'), document.createElement('canvas')]);
+    const L = set[i];
     if (L.width !== W || L.height !== H) { L.width = W; L.height = H; }
     return L;
   },
@@ -693,8 +756,11 @@ const Engine = {
     x.globalAlpha = 1;
     x.globalCompositeOperation = 'source-over';
     x.filter = 'none';
-    x.fillStyle = Store.state.project.bg || '#000';
-    x.fillRect(0, 0, W, H);
+    if (this._transp) x.clearRect(0, 0, W, H);
+    else {
+      x.fillStyle = Store.state.project.bg || '#000';
+      x.fillRect(0, 0, W, H);
+    }
     this.drawClip(x, W, H, it, t);
     return L;
   },
@@ -834,6 +900,16 @@ const Engine = {
       const sp = e.speed || 1;
       const local = (t - e.start) * sp;
       const u = { t: local, dur: e.duration * sp, k: e.intensity == null ? 0.6 : e.intensity, bp: def.beat ? this.beatPulse(t) : -1 };
+      // conteúdo transparente (clipe composto numa camada): o efeito não pode preencher o que está vazio
+      let mask = null;
+      if (this._transp) {
+        mask = this._maskCv || (this._maskCv = document.createElement('canvas'));
+        if (mask.width !== W || mask.height !== H) { mask.width = W; mask.height = H; }
+        const mx = mask.getContext('2d');
+        mx.globalCompositeOperation = 'copy';
+        mx.drawImage(ctx.canvas, 0, 0, W, H);
+        mx.globalCompositeOperation = 'source-over';
+      }
       const out = FX.effect(e.type, ctx.canvas, W, H, u);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -847,6 +923,11 @@ const Engine = {
         const fades = { fadein: ['#000', 1 - f], fadeout: ['#000', f], fromwhite: ['#fff', 1 - f], towhite: ['#fff', f] };
         const fd = fades[e.type];
         if (fd) { ctx.globalAlpha = fd[1]; ctx.fillStyle = fd[0]; ctx.fillRect(0, 0, W, H); }
+      }
+      if (mask) {
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.drawImage(mask, 0, 0, W, H);
       }
       ctx.restore();
     }

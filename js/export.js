@@ -46,6 +46,7 @@ const Exporter = {
 
   open() {
     if (this.busy) return;
+    if (Store.path.length) Store.exitAll();   // dentro de um clipe composto: volta para a linha do tempo principal
     const dur = Store.duration();
     if (dur <= 0) { U.toast('Adicione clipes à linha do tempo antes de exportar', 'info'); return; }
     if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) {

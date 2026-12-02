@@ -39,7 +39,7 @@ O app abre numa **tela inicial**, como a do CapCut, com todos os seus projetos.
 | Área | Recursos |
 |---|---|
 | **Mídia** | Importar vídeos, fotos e músicas (botão, ou arrastar para a janela). Adicionar à linha do tempo, sobrepor (PiP) ou extrair o áudio, direto do card. |
-| **Linha do tempo** | Como no CapCut: **camadas** acima da trilha principal (quantas quiser) para vídeos, fotos, textos e efeitos, mais a trilha de áudio. **Seleção múltipla** (Ctrl + clique ou arrastar uma caixa no vazio), arrastar **entre camadas**, aparar, dividir, duplicar, desfazer/refazer, zoom (Ctrl + roda) e **menu do botão direito** em qualquer item. |
+| **Linha do tempo** | Como no CapCut: **camadas** acima da trilha principal (quantas quiser) para vídeos, fotos, textos e efeitos, mais a trilha de áudio. **Seleção múltipla** (Ctrl + clique ou arrastar uma caixa no vazio), **clipe composto** (agrupar vários itens num clipe só), arrastar **entre camadas**, aparar, dividir, duplicar, desfazer/refazer, zoom (Ctrl + roda) e **menu do botão direito** em qualquer item. |
 | **Transições** | 16 transições renderizadas na GPU: Dissolver, Fade para preto, Fade para branco, Desfoque, Zoom in/out, Girar, Empurrar, Deslizar, Chicote, Cortina, Círculo, Flash, Glitch, Pixelizar e Partículas. **Arraste** do painel até o corte entre dois clipes. |
 | **Animações** | Como no CapCut: **Entrada** (14), **Saída** (14) e **Combo** (9, durante o clipe todo), com prévia animada ao passar o mouse. **Arraste** até qualquer clipe ou use a aba Animação do inspetor. Na linha do tempo, uma faixa azul mostra onde cada animação acontece. |
 | **Efeitos de vídeo** | 19 efeitos que ficam numa camada e valem para **tudo o que está abaixo dela**: fades do/para preto e branco, Flash e Zoom no ritmo da música, Luz quente, Tremor, Desfoque, Foco central, Glitch, Separação RGB, Pixelizar, Contorno neon, VHS, Filme antigo, Cinema, Espelho e Caleidoscópio. Botões rápidos **Fade no início** e **Fade no final**. |
@@ -68,6 +68,19 @@ As camadas ficam acima da trilha principal e aceitam **vídeos, fotos, textos e 
 - Arraste qualquer item selecionado para **mover todos juntos**. Os clipes da trilha principal ficam no lugar, porque ela é sequencial. **Delete** apaga todos.
 - Um clique simples no vazio tira a seleção e leva o cursor até ali. Para arrastar o cursor, use a régua.
 
+## Clipe composto (agrupar)
+
+Junta vários itens da linha do tempo num **clipe só**, como no CapCut. Ele se move, corta, divide e ganha efeitos, filtros, velocidade e animações como um clipe comum.
+
+- **Agrupar:** selecione os itens (Ctrl + clique ou caixa) e aperte **Ctrl + G** (ou Alt + G), o botão **Agrupar** da barra ou *Criar clipe composto* no botão direito.
+  - Com clipes da trilha principal, o clipe composto entra no lugar deles. Os clipes que estão entre os selecionados vão junto.
+  - Sem clipes da trilha principal, ele vai para uma camada, com o fundo transparente.
+  - O tempo e a imagem continuam iguais. Um item que começa antes do primeiro clipe principal do grupo, ou que passa do fim dele, fica de fora.
+- **Editar o que está dentro:** clique duas vezes no clipe composto, ou use *Editar conteúdo* no painel à direita. A linha do tempo passa a mostrar só o conteúdo dele, com a barra **Voltar** em cima. Para voltar, use essa barra ou **Esc** (sem nada selecionado). O clipe composto cresce ou encolhe junto com o conteúdo.
+- **Desagrupar:** **Ctrl + Shift + G**, o botão **Desagrupar** ou *Desfazer clipe composto* no botão direito. Os itens voltam para os mesmos lugares. Se o clipe composto foi aparado, o trecho escondido é cortado. Ajustes feitos no próprio clipe composto (zoom, filtro, velocidade, animação) não passam para os itens.
+- Dá para colocar um clipe composto dentro de outro. A barra **Voltar** mostra o caminho e leva a qualquer nível.
+- Um efeito dentro do clipe composto vale só para o que está dentro dele.
+
 ## Interface ajustável
 
 - **Arraste as divisórias** entre os painéis e acima da linha do tempo para mudar os tamanhos. Eles ficam salvos. Duplo clique numa divisória volta ao tamanho padrão.
@@ -86,6 +99,9 @@ As camadas ficam acima da trilha principal e aceitam **vídeos, fotos, textos e 
 | Delete | Excluir os itens selecionados |
 | Ctrl + A | Selecionar tudo |
 | Ctrl + clique | Pôr ou tirar um item da seleção |
+| Ctrl + G | Agrupar num clipe composto |
+| Ctrl + Shift + G | Desagrupar o clipe composto |
+| Clique duplo no clipe composto | Editar o que está dentro (Esc volta) |
 | Ctrl + Z / Ctrl + Y | Desfazer / refazer |
 | Ctrl + D | Duplicar |
 | ← → | Avançar ou voltar 1 quadro (com Shift: 1 segundo) |

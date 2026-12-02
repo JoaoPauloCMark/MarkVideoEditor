@@ -5,7 +5,9 @@ const DEFAULT_ADJUST = { brightness: 0, contrast: 0, saturation: 0, hue: 0, blur
 const VISUAL_PROPS = ['fit', 'zoom', 'x', 'y', 'rotate', 'flipH', 'flipV', 'opacity', 'filter', 'adjust', 'canvas', 'blend', 'chroma'];
 
 const Store = {
-  state: null,
+  state: null,            // linha do tempo em edição: o projeto inteiro ou o conteúdo de um clipe composto aberto
+  root: null,             // o projeto inteiro
+  path: [],               // ids dos clipes compostos abertos para edição, do mais externo ao mais interno
   runtime: {},            // dados de execução por mídia (urls, miniaturas, ondas)
   _sel: null,             // item principal da seleção (o que aparece no inspetor)
   selection: [],          // todos os selecionados: [{ type, id }] (Ctrl + clique ou arrastar uma caixa)
@@ -19,7 +21,7 @@ const Store = {
   _ck: { key: null, time: 0 },
   _subs: [],
 
-  init() { this.state = this.blank(); },
+  init() { this.root = this.state = this.blank(); },
   blank() {
     return {
       project: { name: 'Meu vídeo', aspect: '16:9', bg: '#000000' },
@@ -29,6 +31,7 @@ const Store = {
 
   on(fn) { this._subs.push(fn); },
   changed(src = 'app') {
+    if (this.path.length) this.syncPath();
     for (const fn of this._subs) {
       try { fn(src); } catch (e) { console.error(e); }
     }
@@ -36,7 +39,7 @@ const Store = {
 
   /* ---------- Histórico ---------- */
   snap() {
-    const s = this.state;
+    const s = this.root;
     return JSON.stringify({ project: s.project, video: s.video, overlay: s.overlay, text: s.text, audio: s.audio, effects: s.effects });
   },
   /** Salva um ponto de desfazer. Chamadas seguidas com a mesma chave (ex.: arrastar um slider) viram um único passo. */
@@ -50,13 +53,11 @@ const Store = {
   },
   restore(json) {
     const o = JSON.parse(json);
-    const has = id => this.state.media.some(m => m.id === id);
-    this.state.project = o.project;
-    this.state.video = o.video.filter(c => has(c.mediaId));
-    this.state.overlay = (o.overlay || []).filter(c => has(c.mediaId));
-    this.state.text = o.text;
-    this.state.audio = o.audio.filter(c => has(c.mediaId));
-    this.state.effects = o.effects || [];
+    const r = this.root;
+    const has = id => r.media.some(m => m.id === id);
+    r.project = o.project;
+    Object.assign(r, this.normalizeScope({ video: o.video, overlay: o.overlay, text: o.text, audio: o.audio, effects: o.effects }, has));
+    this.reopen();
     this.pruneSel();
   },
   undo() {
@@ -77,10 +78,14 @@ const Store = {
   },
 
   /* ---------- Consultas ---------- */
-  media(id) { return this.state.media.find(m => m.id === id) || null; },
+  media(id) {
+    const M = this.root.media;
+    for (let i = 0; i < M.length; i++) if (M[i].id === id) return M[i];
+    return id && id.startsWith('k_') ? this.compMedia(id) : null;
+  },
   rt(id) { return this.runtime[id] || (this.runtime[id] = {}); },
-  list(type) {
-    const s = this.state;
+  list(type) { return this.listOf(this.state, type); },
+  listOf(s, type) {
     return type === 'video' ? s.video : type === 'overlay' ? s.overlay : type === 'text' ? s.text : type === 'audio' ? s.audio : type === 'effect' ? s.effects : [];
   },
   getSel() {
@@ -176,10 +181,7 @@ const Store = {
     }
     return [c.start, c.start + this.clipDur(type, c)];
   },
-  isUsed(mid) {
-    const s = this.state;
-    return s.video.some(c => c.mediaId === mid) || s.overlay.some(c => c.mediaId === mid) || s.audio.some(c => c.mediaId === mid);
-  },
+  isUsed(mid) { return this.allClips(this.root).some(c => c.mediaId === mid); },
   isEmpty() {
     const s = this.state;
     return !s.video.length && !s.overlay.length && !s.text.length && !s.audio.length && !s.effects.length;
@@ -271,13 +273,15 @@ const Store = {
   },
 
   /* ---------- Camadas (vídeos/fotos, textos e efeitos, como no CapCut) ---------- */
+  _lay() { const s = this.state; return (s.comp ? s.comp.layers : s.project.layers) || 1; },
+  _setLay(n) { const s = this.state; if (s.comp) s.comp.layers = n; else s.project.layers = n; },
   overlayLayers() {
-    let n = this.state.project.layers || 1;
+    let n = this._lay();
     for (const type of this.FREE) for (const c of this.list(type)) n = Math.max(n, (c.layer || 0) + 1);
     return n;
   },
   ensureLayers(layer) {
-    if (layer + 1 > (this.state.project.layers || 1)) this.state.project.layers = layer + 1;
+    if (layer + 1 > this._lay()) this._setLay(layer + 1);
   },
   /** Itens de uma camada: [{ type, c, s, e }]. except: um id ou uma lista de ids a ignorar */
   layerItems(layer, except) {
@@ -333,9 +337,17 @@ const Store = {
       return this.fits(x.c.layer || 0, s, this.clipDur(x.type, x.c), ids);
     });
   },
+  /** Abre n camadas vazias a partir de from (o que estava ali para cima sobe junto) */
+  insertLayers(from, n) {
+    if (n <= 0) return;
+    const n0 = this.overlayLayers();
+    let moved = false;
+    for (const ty of this.FREE) for (const x of this.list(ty)) if ((x.layer || 0) >= from) { x.layer += n; moved = true; }
+    this._setLay(moved ? n0 + n : Math.max(n0, from + n));
+  },
   addLayer() {
     this.checkpoint();
-    this.state.project.layers = this.overlayLayers() + 1;
+    this._setLay(this.overlayLayers() + 1);
     this.changed('timeline');
   },
   removeLayer(layer) {
@@ -344,7 +356,7 @@ const Store = {
     if (n <= 1) return false;
     this.checkpoint();
     for (const type of this.FREE) for (const c of this.list(type)) if ((c.layer || 0) > layer) c.layer--;
-    this.state.project.layers = n - 1;
+    this._setLay(n - 1);
     this.changed('timeline');
     return true;
   },
@@ -420,6 +432,374 @@ const Store = {
     }
     for (const x of pending) this.ensureLayers(x.c.layer);
   },
+
+  /* ---------- Clipes compostos (agrupar vários itens num clipe só, como no CapCut) ---------- */
+  /*
+   * Um clipe composto é um clipe de vídeo (na trilha principal ou numa camada) com uma linha do tempo
+   * própria em c.comp: { id, name, video, overlay, text, audio, effects, layers, duration }.
+   * O id do conteúdo (k_…) faz o papel da mídia do clipe: Store.media(c.mediaId) devolve uma mídia virtual.
+   */
+  ALL: ['video', 'overlay', 'text', 'effect', 'audio'],
+  view(comp) {
+    const r = this.root;
+    return { project: r.project, media: r.media, video: comp.video, overlay: comp.overlay, text: comp.text, audio: comp.audio, effects: comp.effects, comp };
+  },
+  /** Roda fn com outra linha do tempo como a atual (para desenhar e tocar o conteúdo dos clipes compostos) */
+  inScope(scope, fn) {
+    const prev = this.state;
+    this.state = scope;
+    try { return fn(); } finally { this.state = prev; }
+  },
+  atRoot(fn) { return this.inScope(this.root, fn); },
+  findComp(id) {
+    const scan = st => {
+      for (const L of [st.video, st.overlay]) {
+        for (const c of L) {
+          if (!c.comp) continue;
+          if (c.comp.id === id) return c.comp;
+          const r = scan(c.comp);
+          if (r) return r;
+        }
+      }
+      return null;
+    };
+    return scan(this.state) || (this.state !== this.root ? scan(this.root) : null);
+  },
+  /** Mídia virtual de um clipe composto: um quadro do tamanho do projeto */
+  compMedia(id) {
+    const comp = this.findComp(id);
+    if (!comp) return null;
+    const [aw, ah] = U.aspect(this.root.project.aspect);
+    const k = 1920 / Math.max(aw, ah);
+    return { id, type: 'compound', name: comp.name || 'Clipe composto', duration: comp.duration || 0, width: Math.round(aw * k), height: Math.round(ah * k), comp };
+  },
+  /** Todos os itens de uma linha do tempo, inclusive os de dentro dos clipes compostos */
+  allClips(s = this.state, out = []) {
+    for (const type of this.ALL) {
+      for (const c of this.listOf(s, type) || []) {
+        out.push(c);
+        if (c.comp) this.allClips(c.comp, out);
+      }
+    }
+    return out;
+  },
+  countItems(comp) {
+    let n = 0;
+    for (const type of this.ALL) n += (this.listOf(comp, type) || []).length;
+    return n;
+  },
+  /** Mídia de verdade para miniaturas (num clipe composto, a primeira imagem de dentro dele) */
+  posterMedia(c) {
+    if (!c) return null;
+    if (!c.comp) return c.mediaId ? this.media(c.mediaId) : null;
+    for (const x of [...c.comp.video, ...c.comp.overlay]) {
+      const m = this.posterMedia(x);
+      if (m && m.type !== 'audio') return m;
+    }
+    return null;
+  },
+  /** A cópia de um clipe composto (duplicar, dividir) ganha ids próprios, por dentro também */
+  reid(c) {
+    if (!c.comp) return;
+    c.comp.id = U.uid('k');
+    c.mediaId = c.comp.id;
+    for (const type of this.ALL) {
+      for (const x of this.listOf(c.comp, type)) { x.id = U.uid(x.id ? x.id[0] : type[0]); this.reid(x); }
+    }
+  },
+  /** Normaliza e limpa as listas de uma linha do tempo, inclusive dentro dos clipes compostos */
+  normalizeScope(s, has) {
+    const vid = c => {
+      const n = this.normalizeVideo(c);
+      if (n.comp) {
+        this.normalizeScope(n.comp, has);
+        n.comp.layers = n.comp.layers || 1;
+        n.mediaId = n.comp.id;
+      }
+      return n;
+    };
+    const ok = c => !!c && (c.comp ? true : has(c.mediaId));
+    s.video = (s.video || []).filter(ok).map(vid);
+    s.overlay = (s.overlay || []).filter(ok).map(vid);
+    s.text = (s.text || []).map(c => this.normalizeText(c));
+    s.audio = (s.audio || []).filter(c => c && has(c.mediaId)).map(c => this.normalizeAudio(c));
+    s.effects = (s.effects || []).filter(e => e && EFFECT_MAP[e.type]);
+    return s;
+  },
+  compDur(comp) { return this.inScope(this.view(comp), () => this.duration()); },
+  /** A duração do clipe composto acompanha o conteúdo (se o fim não foi aparado, ele cresce ou encolhe junto) */
+  fitComp(c) {
+    const comp = c.comp;
+    const d = this.compDur(comp);
+    const old = comp.duration || 0;
+    if (Math.abs(d - old) < 1e-6) return;
+    const full = c.out >= old - 1e-3;
+    comp.duration = d;
+    if (full || c.out > d) c.out = Math.max(c.in + 0.05, d);
+    if (c.in > c.out - 0.05) c.in = Math.max(0, c.out - 0.05);
+  },
+  /** Clipes compostos que ficaram vazios saem da linha do tempo (menos os que estão abertos) */
+  pruneComps(s) {
+    for (const L of [s.video, s.overlay]) {
+      for (let i = L.length - 1; i >= 0; i--) {
+        const c = L[i];
+        if (!c.comp) continue;
+        this.pruneComps(c.comp);
+        this.fitComp(c);
+        if (!this.countItems(c.comp) && !this.path.includes(c.id)) L.splice(i, 1);
+      }
+    }
+  },
+  /** Os clipes compostos abertos, do mais externo ao mais interno: [{ scope, type, clip }] */
+  chain() {
+    const out = [];
+    let s = this.root;
+    for (const id of this.path) {
+      let type = 'video', c = s.video.find(x => x.id === id && x.comp);
+      if (!c) { type = 'overlay'; c = s.overlay.find(x => x.id === id && x.comp); }
+      if (!c) break;
+      out.push({ scope: s, type, clip: c });
+      s = this.view(c.comp);
+    }
+    return out;
+  },
+  /** Refaz a linha do tempo atual a partir do caminho (depois de desfazer, remover uma mídia…) */
+  reopen() {
+    const ch = this.chain();
+    this.path = ch.map(x => x.clip.id);
+    this.state = ch.length ? this.view(ch[ch.length - 1].clip.comp) : this.root;
+  },
+  syncPath() {
+    const ch = this.chain();
+    for (let i = ch.length - 1; i >= 0; i--) this.fitComp(ch[i].clip);
+  },
+  compName() {
+    let n = 1;
+    const names = new Set(this.allClips(this.root).filter(c => c.comp).map(c => c.comp.name));
+    while (names.has('Clipe composto ' + n)) n++;
+    return 'Clipe composto ' + n;
+  },
+  /** O clipe composto selecionado (quando só ele está selecionado) */
+  selComp() {
+    if (this.selection.length !== 1) return null;
+    const c = this.getSel();
+    return c && c.comp ? c : null;
+  },
+
+  /**
+   * Agrupa os itens selecionados num clipe composto.
+   * Com clipes da trilha principal: o clipe composto entra no lugar deles (os clipes entre eles vão junto).
+   * Sem clipes da trilha principal: ele vai para uma camada, no trecho dos itens.
+   * O tempo de tudo continua igual; o que passa do trecho dos clipes principais fica fora do grupo.
+   */
+  groupSel() {
+    const items = this.selItems();
+    if (!items.length) { U.toast('Selecione os itens que quer agrupar (Ctrl + clique ou arraste uma caixa na linha do tempo)', 'info', 4000); return false; }
+    if (!items.some(x => x.type !== 'audio')) { U.toast('Selecione também um vídeo, foto, texto ou efeito para agrupar', 'info'); return false; }
+    const V = this.state.video;
+    const L = this.layout();
+    const span = x => this.range(x.type, x.c);
+    const mains = items.filter(x => x.type === 'video');
+    let S, E, mainClips = [], i0 = -1;
+    let others = items.filter(x => x.type !== 'video');
+    const left = [];
+    if (mains.length) {
+      const idx = mains.map(x => V.indexOf(x.c)).filter(i => i >= 0);
+      i0 = Math.min(...idx);
+      const i1 = Math.max(...idx);
+      mainClips = V.slice(i0, i1 + 1);
+      const first = L.find(it => it.clip === mainClips[0]);
+      const last = L.find(it => it.clip === mainClips[mainClips.length - 1]);
+      S = first ? first.start : 0;
+      E = last ? last.end : S;
+      // o que começa antes do primeiro clipe fica de fora; o que passa do último também, a não ser que
+      // o grupo seja o fim da trilha principal (aí o clipe composto pode crescer sem empurrar ninguém)
+      const atEnd = i1 === V.length - 1;
+      others = others.filter(x => {
+        const [a, b] = span(x);
+        const ok = a >= S - 1e-3 && (atEnd || b <= E + 1e-3);
+        if (!ok) left.push(x);
+        return ok;
+      });
+    } else {
+      S = Math.min(...others.map(x => span(x)[0]));
+      E = Math.max(...others.map(x => span(x)[1]));
+    }
+    this.checkpoint();
+    // camadas de dentro: as que os itens usam, na mesma ordem e sem buracos
+    const used = [...new Set(others.filter(x => this.FREE.includes(x.type)).map(x => x.c.layer || 0))].sort((a, b) => a - b);
+    const lmap = new Map(used.map((l, i) => [l, i]));
+    const comp = { id: U.uid('k'), name: this.compName(), video: [], overlay: [], text: [], audio: [], effects: [], layers: Math.max(1, used.length), duration: 0 };
+    for (const x of others) {
+      const list = this.list(x.type);
+      const i = list.indexOf(x.c);
+      if (i >= 0) list.splice(i, 1);
+      x.c.start = Math.max(0, x.c.start - S);
+      if (this.FREE.includes(x.type)) x.c.layer = lmap.get(x.c.layer || 0) || 0;
+      this.listOf(comp, x.type).push(x.c);
+    }
+    let outTr = null;
+    if (mainClips.length) {
+      V.splice(i0, mainClips.length);
+      const lastC = mainClips[mainClips.length - 1];
+      // a transição para o clipe seguinte passa a ser do clipe composto
+      outTr = U.clone(lastC.transition);
+      lastC.transition = Object.assign({}, lastC.transition, { type: 'none' });
+      comp.video.push(...mainClips);
+    }
+    comp.duration = Math.max(0.05, this.compDur(comp));
+    const c = this.normalizeVideo({ id: U.uid(mainClips.length ? 'v' : 'o'), mediaId: comp.id, in: 0, out: comp.duration, zoom: 1, x: 0, y: 0, comp });
+    if (mainClips.length) {
+      if (outTr) c.transition = outTr;
+      V.splice(i0, 0, c);
+      this.sel = { type: 'video', id: c.id };
+    } else {
+      // camada: a mais baixa dos itens agrupados em que o trecho cabe; senão, uma camada nova logo acima deles
+      const lo = used.length ? used[0] : 0, hi = used.length ? used[used.length - 1] : 0;
+      let layer = -1;
+      for (let l = lo; l <= hi && layer < 0; l++) if (this.fits(l, S, E - S)) layer = l;
+      if (layer < 0) {
+        layer = hi + 1;
+        this.insertLayers(layer, 1);
+      }
+      c.start = S;
+      c.layer = layer;
+      this.ensureLayers(layer);
+      this.state.overlay.push(c);
+      this.sel = { type: 'overlay', id: c.id };
+    }
+    this.changed('timeline');
+    const n = others.length + mainClips.length;
+    if (left.length) U.toast(`Clipe composto criado com ${n} ${n > 1 ? 'itens' : 'item'}. ${left.length} ${left.length > 1 ? 'itens ficaram' : 'item ficou'} de fora porque ${left.length > 1 ? 'passam' : 'passa'} do trecho dos clipes da trilha principal.`, 'info', 6000);
+    else U.toast(`Clipe composto criado com ${n} ${n > 1 ? 'itens' : 'item'}. Clique duas vezes nele para editar o que está dentro.`, 'success', 3500);
+    return true;
+  },
+
+  /** Desfaz o clipe composto: os itens voltam para a linha do tempo, no mesmo tempo em que apareciam */
+  ungroup(type, id) {
+    const c = this.list(type).find(x => x.id === id);
+    if (!c || !c.comp) return false;
+    this.checkpoint();
+    const comp = c.comp;
+    const [S] = this.range(type, c);
+    const lost = (c.speed || 1) !== 1 || !!Speed.pts(c) || KF.any(c) || (c.filter && c.filter !== 'none') ||
+      Object.values(c.adjust || {}).some(v => v) || (c.zoom || 1) !== 1 || !!c.x || !!c.y || !!c.rotate || c.flipH || c.flipV ||
+      (c.opacity != null && c.opacity !== 1) || ['enter', 'exit', 'combo'].some(k => c[k] && c[k].type && c[k].type !== 'none') ||
+      (c.chroma && c.chroma.on) || (c.blend && c.blend !== 'normal') || (c.canvas && c.canvas.type && c.canvas.type !== 'none') ||
+      c.muted || (c.volume != null && c.volume !== 1);
+    // só o trecho que aparece (o clipe composto pode ter sido aparado): o resto é cortado
+    const a = c.in, b = Math.min(c.out, comp.duration);
+    const out = this.inScope(this.view(comp), () => {
+      for (const t of [a, b]) {
+        if (t <= 1e-3 || t >= comp.duration - 1e-3) continue;
+        for (const x of this.ALL.flatMap(ty => this.list(ty).map(cc => ({ ty, cc })))) {
+          const [s0, e0] = this.range(x.ty, x.cc);
+          if (s0 < t - 0.02 && e0 > t + 0.02) this.splitClip(x.ty, x.cc, t);
+        }
+      }
+      const res = [];
+      for (const ty of this.ALL) {
+        for (const cc of [...this.list(ty)]) {
+          const [s0, e0] = this.range(ty, cc);
+          if (e0 <= a + 1e-3 || s0 >= b - 1e-3) continue;
+          res.push({ type: ty, c: cc, s: s0 });
+        }
+      }
+      return res;
+    });
+    const off = S - a;
+    const V = this.state.video;
+    const newSel = [];
+    const innerMains = out.filter(x => x.type === 'video');
+    const free = out.filter(x => this.FREE.includes(x.type));
+    const auds = out.filter(x => x.type === 'audio');
+    const used = [...new Set(free.map(x => x.c.layer || 0))].sort((p, q) => p - q);
+    const lmap = new Map(used.map((l, i) => [l, i]));
+    let base;
+    if (type === 'video') {
+      V.splice(V.indexOf(c), 1, ...innerMains.map(x => x.c));
+      if (innerMains.length) innerMains[innerMains.length - 1].c.transition = U.clone(c.transition);
+      for (const x of innerMains) newSel.push({ type: 'video', id: x.c.id });
+      // as camadas de dentro ficam logo acima da trilha principal, abaixo das camadas que já existiam
+      this.insertLayers(0, used.length);
+      base = 0;
+    } else {
+      // numa camada: os clipes principais de dentro ficam na camada do clipe composto, e as camadas de dentro logo acima
+      const L0 = c.layer || 0;
+      this.state.overlay.splice(this.state.overlay.indexOf(c), 1);
+      base = innerMains.length ? L0 + 1 : L0;
+      this.insertLayers(L0 + 1, used.length - (innerMains.length ? 0 : 1));
+      for (const x of innerMains) {
+        const o = x.c;
+        o.start = Math.max(0, x.s + off);
+        o.layer = L0;
+        o.transition = { type: 'none', duration: 0.8, direction: 'left' };
+        this.state.overlay.push(o);
+        newSel.push({ type: 'overlay', id: o.id });
+      }
+    }
+    for (const x of free) {
+      x.c.start = Math.max(0, x.s + off);
+      x.c.layer = base + lmap.get(x.c.layer || 0);
+      this.list(x.type).push(x.c);
+      newSel.push({ type: x.type, id: x.c.id });
+    }
+    for (const x of auds) {
+      x.c.start = Math.max(0, x.s + off);
+      this.state.audio.push(x.c);
+      newSel.push({ type: 'audio', id: x.c.id });
+    }
+    this.selection = newSel;
+    this._sel = newSel[newSel.length - 1] || null;
+    this.changed('timeline');
+    U.toast(lost ? 'Clipe composto desfeito. Os ajustes feitos nele (zoom, filtro, velocidade, animação…) não passam para os itens.' : 'Clipe composto desfeito', lost ? 'info' : 'success', lost ? 5000 : 2200);
+    return true;
+  },
+
+  /** Abre o clipe composto para editar o que está dentro dele (como no CapCut) */
+  enterComp(type, id) {
+    const c = this.list(type).find(x => x.id === id);
+    if (!c || !c.comp) return false;
+    const [S] = this.range(type, c);
+    const local = U.clamp(Engine.time - S, 0, Speed.dur(c));
+    this._enterTime = U.clamp(Speed.srcAt(c, local), 0, c.comp.duration || 0);
+    this.path.push(c.id);
+    this.reopen();
+    this.sel = null;
+    this.changed('scope');
+    return true;
+  },
+  /** Volta para a linha do tempo de fora (levels: quantos níveis subir; Infinity = a principal) */
+  exitComp(levels = 1) {
+    if (!this.path.length) return false;
+    let ti = Engine.time, back = null;
+    while (levels-- > 0 && this.path.length) {
+      const ch = this.chain();
+      const top = ch[ch.length - 1];
+      this.path.pop();
+      this.reopen();
+      if (!top) break;
+      const c = top.clip;
+      this.fitComp(c);
+      const [S] = this.range(top.type, c);
+      if (!this.countItems(c.comp)) {
+        // ficou vazio: sai da linha do tempo
+        const list = this.list(top.type);
+        list.splice(list.indexOf(c), 1);
+        U.toast('O clipe composto ficou vazio e foi removido', 'info');
+        ti = S;
+        back = { t: S };
+        continue;
+      }
+      ti = S + U.clamp(Speed.localAt(c, U.clamp(ti, c.in, c.out)), 0, Speed.dur(c));
+      back = { t: ti, type: top.type, id: c.id };
+    }
+    this.sel = back && back.id ? { type: back.type, id: back.id } : null;
+    this._enterTime = back ? back.t : 0;
+    this.changed('scope');
+    return true;
+  },
+  exitAll() { return this.exitComp(Infinity); },
 
   /* ---------- Arrastar e soltar: transições e animações ---------- */
   setTransition(clipId, type) {
@@ -514,6 +894,7 @@ const Store = {
     const list = this.list(type);
     const b = U.clone(c);
     b.id = U.uid(type[0]);
+    this.reid(b);
     const [start] = this.range(type, c);
     if (type === 'video' || type === 'overlay') {
       const cut = Speed.srcAt(c, t - start);
@@ -587,6 +968,7 @@ const Store = {
     this.checkpoint();
     const type = this.sel.type, list = this.list(type), b = U.clone(c);
     b.id = U.uid(type[0]);
+    this.reid(b);
     if (type !== 'video') b.start = c.start + this.clipDur(type, c);
     if (this.FREE.includes(type)) b.start = this.freeStart(b.layer || 0, b.start, this.clipDur(type, b), b.id);
     list.splice(list.indexOf(c) + 1, 0, b);
@@ -627,11 +1009,15 @@ const Store = {
     return true;
   },
   removeMedia(id) {
-    const s = this.state;
-    s.video = s.video.filter(c => c.mediaId !== id);
-    s.overlay = s.overlay.filter(c => c.mediaId !== id);
-    s.audio = s.audio.filter(c => c.mediaId !== id);
-    s.media = s.media.filter(m => m.id !== id);
+    const keep = (arr, fn) => { for (let i = arr.length - 1; i >= 0; i--) if (!fn(arr[i])) arr.splice(i, 1); };
+    const strip = s => {
+      for (const L of [s.video, s.overlay, s.audio]) keep(L, c => c.mediaId !== id);
+      for (const c of [...s.video, ...s.overlay]) if (c.comp) strip(c.comp);
+    };
+    strip(this.root);
+    keep(this.root.media, m => m.id !== id);
+    this.pruneComps(this.root);
+    this.reopen();
     this.pruneSel();
     const rt = this.runtime[id];
     if (rt) {
@@ -700,6 +1086,7 @@ const Store = {
       type = 'video';
     }
     const m = this.media(c.mediaId);
+    if (m && m.type === 'compound') { U.toast('O som do clipe composto vem dos vídeos e áudios dentro dele', 'info'); return false; }
     if (!m || m.type !== 'video') { U.toast('Fotos não têm som — selecione um clipe de vídeo', 'info'); return false; }
     if (Speed.pts(c)) { U.toast('Remova a curva de velocidade antes de extrair o áudio', 'info'); return false; }
     if (c.muted && this.state.audio.some(a => { const am = this.media(a.mediaId); return am && am.sourceId === m.id && Math.abs(a.in - c.in) < 0.01; })) {
@@ -728,7 +1115,8 @@ const Store = {
       for (const u of new Set(urls)) if (u && u.startsWith('blob:')) URL.revokeObjectURL(u);
     }
     this.runtime = {};
-    this.state = this.blank();
+    this.root = this.state = this.blank();
+    this.path = [];
     this.sel = null;
     this.undoStack = [];
     this.redoStack = [];

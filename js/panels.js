@@ -440,6 +440,7 @@ const Panels = {
   },
   animThumb(c) {
     let m = c && c.mediaId ? Store.media(c.mediaId) : null;
+    if (m && m.type === 'compound') m = Store.posterMedia(c);
     if (!m || m.type === 'audio') m = Store.state.media.find(x => x.type !== 'audio') || null;
     return m ? Store.rt(m.id).thumbUrl : null;
   },
@@ -544,6 +545,7 @@ const Panels = {
   viewEffects() {
     const c = this.selectedVideo();
     let m = c ? Store.media(c.mediaId) : null;
+    if (m && m.type === 'compound') m = Store.posterMedia(c);
     if (!m) m = Store.state.media.find(x => x.type !== 'audio') || null;
     const thumb = m ? Store.rt(m.id).thumbUrl : null;
     const tab = Store.ui.effTab || 'effects';
@@ -660,8 +662,9 @@ const Panels = {
     return [
       UI.section(`${items.length} itens selecionados`, {},
         h('div', { class: 'multi-list' }, Object.entries(count).map(([k, v]) => h('div', { class: 'multi-row' }, Icons.el(icons[k], 15), `${v} ${names[k][v > 1 ? 1 : 0]}`))),
-        h('button', { class: 'btn btn-danger btn-sm btn-block', style: 'margin-top:12px', onclick: () => Store.deleteSel() }, Icons.el('trash', 16), `Excluir os ${items.length} itens`)),
-      UI.hint('Arraste qualquer um deles na linha do tempo para mover todos juntos (os clipes da trilha principal ficam no lugar). Ctrl + clique põe ou tira um item; Esc tira a seleção.'),
+        h('button', { class: 'btn btn-soft btn-sm btn-block', style: 'margin-top:12px', title: 'Agrupar num clipe só (Ctrl+G)', onclick: () => Store.groupSel() }, Icons.el('group', 16), 'Criar clipe composto'),
+        h('button', { class: 'btn btn-danger btn-sm btn-block', style: 'margin-top:8px', onclick: () => Store.deleteSel() }, Icons.el('trash', 16), `Excluir os ${items.length} itens`)),
+      UI.hint('Criar clipe composto (Ctrl+G) junta os itens num clipe só, que você move, corta e anima de uma vez. Arraste qualquer um deles na linha do tempo para mover todos juntos (os clipes da trilha principal ficam no lugar). Ctrl + clique põe ou tira um item; Esc tira a seleção.'),
     ];
   },
 
@@ -814,7 +817,9 @@ const Panels = {
   /* ----- Clipe de vídeo/foto (principal ou sobreposição) ----- */
   ins_video_video(c, type = 'video') {
     const m = Store.media(c.mediaId);
-    const rt = Store.rt(m.id);
+    const isComp = m.type === 'compound';
+    const pm = isComp ? Store.posterMedia(c) : m;
+    const rt = pm ? Store.rt(pm.id) : {};
     const isImg = m.type === 'image';
     const K = p => c.id + '.' + p;
     const dur = Store.clipDur(type, c);
@@ -830,10 +835,13 @@ const Panels = {
     return [
       UI.section('Clipe', {},
         h('div', { class: 'clip-info' },
-          rt.thumbUrl ? h('img', { src: rt.thumbUrl, alt: '' }) : h('div', { class: 'ci-ph' }, Icons.el(isImg ? 'image' : 'video')),
+          rt.thumbUrl ? h('img', { src: rt.thumbUrl, alt: '' }) : h('div', { class: 'ci-ph' }, Icons.el(isComp ? 'group' : isImg ? 'image' : 'video')),
           h('div', {}, h('div', { class: 'ci-name', title: m.name }, m.name),
-            h('div', { class: 'ci-meta' }, `${type === 'overlay' ? 'Sobreposição' : isImg ? 'Foto' : 'Vídeo'} · ${m.width}×${m.height} · ${U.fmt(dur)}`))),
+            h('div', { class: 'ci-meta' }, isComp
+              ? `Clipe composto · ${Store.countItems(c.comp)} itens · ${U.fmt(dur)}`
+              : `${type === 'overlay' ? 'Sobreposição' : isImg ? 'Foto' : 'Vídeo'} · ${m.width}×${m.height} · ${U.fmt(dur)}`))),
         isImg ? h('div', { style: 'margin-top:12px' }, UI.slider({ label: 'Duração', min: 0.5, max: 30, step: 0.1, get: () => c.out - c.in, set: v => { c.out = c.in + v; }, fmt: U.fmtSec, key: K('dur') })) : null),
+      isComp ? this.compSection(type, c) : null,
       this.kfSection(type, c),
       UI.section('Transformar', { id: 'sec-crop' },
         UI.seg({ options: [['fit', 'Ajustar', 'fit'], ['fill', 'Preencher', 'expand']], get: () => c.fit, set: v => { c.fit = v; } }),
@@ -852,18 +860,39 @@ const Panels = {
           class: 'btn btn-ghost btn-sm', style: 'margin-top:8px',
           onclick: () => {
             Store.checkpoint();
-            Object.assign(c, { fit: 'fit', zoom: type === 'overlay' ? 0.5 : 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false, opacity: 1 });
+            Object.assign(c, { fit: 'fit', zoom: type === 'overlay' && !isComp ? 0.5 : 1, x: 0, y: 0, rotate: 0, flipH: false, flipV: false, opacity: 1 });
             for (const p of KF.PROPS[type]) if (c.kf) delete c.kf[p];
             Store.changed('timeline');
           },
         }, Icons.el('reset', 16), 'Redefinir')),
       type === 'video' ? this.canvasSection(c) : this.blendSection(c),
-      m.type === 'video' ? this.speedSection(type, c) : null,
+      m.type === 'video' || isComp ? this.speedSection(type, c) : null,
       this.chromaSection(type, c),
       this.actions(type),
     ];
   },
   ins_overlay_video(c) { return this.ins_video_video(c, 'overlay'); },
+
+  /** Clipe composto: nome, abrir para editar o conteúdo e desagrupar */
+  compSection(type, c) {
+    const n = Store.countItems(c.comp);
+    const name = h('input', { class: 'text-field', maxlength: 60, 'aria-label': 'Nome do clipe composto' });
+    name.value = c.comp.name || '';
+    name.addEventListener('input', () => { Store.checkpoint(c.id + '.name'); c.comp.name = name.value; Store.changed('inspector'); });
+    name.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') name.blur(); });
+    name.addEventListener('blur', () => {
+      if (name.value.trim()) return;
+      c.comp.name = Store.compName();
+      name.value = c.comp.name;
+      Store.changed('inspector');
+    });
+    return UI.section('Clipe composto', { id: 'sec-comp' },
+      UI.row('Nome', name),
+      h('div', { class: 'ins-actions', style: 'margin-top:10px' },
+        h('button', { class: 'btn btn-soft btn-sm', title: 'Abrir para editar o que está dentro (ou clique duas vezes no clipe)', onclick: () => Store.enterComp(type, c.id) }, Icons.el('enter', 16), 'Editar conteúdo'),
+        h('button', { class: 'btn btn-outline btn-sm', title: 'Devolver os itens para a linha do tempo (Ctrl+Shift+G)', onclick: () => Store.ungroup(type, c.id) }, Icons.el('ungroup', 16), 'Desagrupar')),
+      h('div', { class: 'ins-note' }, `${n} ${n > 1 ? 'itens agrupados' : 'item agrupado'}. Zoom, posição, filtros, velocidade, volume e animações daqui valem para o clipe composto inteiro.`));
+  },
 
   canvasSection(c) {
     const cv = c.canvas || (c.canvas = { type: 'none', blur: 0.5, color: '#000000' });
@@ -972,7 +1001,7 @@ const Panels = {
       UI.section('Suavizar entrada e saída', {},
         UI.slider({ label: 'Fade in', min: 0, max: 5, step: 0.1, get: () => c.audioFadeIn, set: v => { c.audioFadeIn = v; }, fmt: U.fmtSec, key: K('afi'), reset: 0 }),
         UI.slider({ label: 'Fade out', min: 0, max: 5, step: 0.1, get: () => c.audioFadeOut, set: v => { c.audioFadeOut = v; }, fmt: U.fmtSec, key: K('afo'), reset: 0 })),
-      h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn btn-outline btn-sm', onclick: () => Store.extractAudio() }, Icons.el('music', 16), 'Extrair áudio para a trilha')),
+      m.type === 'video' ? h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn btn-outline btn-sm', onclick: () => Store.extractAudio() }, Icons.el('music', 16), 'Extrair áudio para a trilha')) : null,
       UI.hint('O losango ao lado do volume cria keyframes de volume — útil para abaixar a música só num trecho.'),
     ];
   },

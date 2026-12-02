@@ -1,6 +1,6 @@
 'use strict';
 /* Linha do tempo: régua, camadas (vídeos/fotos, textos e efeitos juntos, como no CapCut), trilha principal e áudio,
-   seleção múltipla (Ctrl + clique ou caixa), arrastar entre camadas, aparar, zoom e arrastar-e-soltar dos painéis */
+   seleção múltipla (Ctrl + clique ou caixa), clipes compostos, arrastar entre camadas, aparar, zoom e arrastar-e-soltar dos painéis */
 
 const TL_PAD = 16;
 const DT = {
@@ -49,8 +49,10 @@ const Timeline = {
     this.content.addEventListener('pointerdown', e => this.onDown(e));
     this.content.addEventListener('contextmenu', e => this.onContext(e));
     this.content.addEventListener('dblclick', e => {
-      const el = e.target.closest('.clip-text');
-      if (el) { Store.select('text', el.dataset.id); Store.ui.tab.text = 'text'; Panels.renderInspector(); Panels.focusText(); }
+      const el = e.target.closest('.clip');
+      if (!el) return;
+      if (el.classList.contains('clip-text')) { Store.select('text', el.dataset.id); Store.ui.tab.text = 'text'; Panels.renderInspector(); Panels.focusText(); }
+      else if (el.classList.contains('clip-compound')) Store.enterComp(el.dataset.type, el.dataset.id);
     });
 
     this.content.addEventListener('dragover', e => this.onDragOver(e));
@@ -139,6 +141,32 @@ const Timeline = {
     return best;
   },
 
+  /** Barra "Voltar" que aparece enquanto um clipe composto está aberto para edição */
+  renderCrumbs() {
+    const el = this.crumbs || (this.crumbs = $('#tlCrumbs'));
+    if (!el) return;
+    const ch = Store.path.length ? Store.chain() : [];
+    const key = ch.map(x => x.clip.id + ':' + x.clip.comp.name).join('|');
+    if (key === this._crumbKey) return;
+    this._crumbKey = key;
+    document.body.classList.toggle('in-comp', ch.length > 0);
+    el.hidden = !ch.length;
+    if (!ch.length) { el.replaceChildren(); this.fitTracks(); return; }
+    const parts = [
+      h('button', { class: 'crumb-back', title: 'Voltar para a linha do tempo de fora (Esc)', onclick: () => Store.exitComp() }, Icons.el('arrowLeft', 14), 'Voltar'),
+      h('button', { class: 'crumb', title: 'Ir para a linha do tempo principal', onclick: () => Store.exitAll() }, 'Linha do tempo principal'),
+    ];
+    ch.forEach((x, i) => {
+      parts.push(h('span', { class: 'crumb-sep' }, Icons.el('chevronRight', 12)));
+      parts.push(i === ch.length - 1
+        ? h('span', { class: 'crumb current' }, Icons.el('group', 13), x.clip.comp.name)
+        : h('button', { class: 'crumb', onclick: () => Store.exitComp(ch.length - 1 - i) }, x.clip.comp.name));
+    });
+    parts.push(h('span', { class: 'crumb-note' }, 'Editando o que está dentro do clipe composto'));
+    el.replaceChildren(...parts);
+    this.fitTracks();
+  },
+
   /* ---------- Conversões ---------- */
   timeAt(clientX) {
     const r = this.scroll.getBoundingClientRect();
@@ -185,6 +213,7 @@ const Timeline = {
 
   /* ---------- Renderização ---------- */
   _render() {
+    this.renderCrumbs();
     this.buildRows();
     const pps = this.pps;
     const dur = Store.duration();
@@ -299,11 +328,31 @@ const Timeline = {
     if (list.combo && c.combo && c.combo.type && c.combo.type !== 'none') el.append(h('div', { class: 'anim-mark combo', title: 'Animação combo: ' + name(list.combo, c.combo.type) }));
   },
 
+  /** Miniatura do conteúdo de um clipe composto no tempo t (o clipe principal de dentro, ou a camada de baixo) */
+  compThumb(comp, t, depth = 0) {
+    if (depth > 6) return null;
+    return Store.inScope(Store.view(comp), () => {
+      const L = Store.layout();
+      const it = L.find(x => t >= x.start && t < x.end);
+      let c = it ? it.clip : null, m = it ? it.media : null, lt = it ? t - it.start : 0;
+      if (!c) {
+        const o = [...Store.state.overlay].sort((a, b) => (a.layer || 0) - (b.layer || 0)).find(x => t >= x.start && t < x.start + Speed.dur(x));
+        if (o) { c = o; m = Store.media(o.mediaId); lt = t - o.start; }
+      }
+      if (!c || !m) return null;
+      if (m.type === 'compound') return this.compThumb(c.comp, Speed.srcAt(c, lt), depth + 1);
+      const frames = Store.rt(m.id).frames || [];
+      if (!frames.length) return null;
+      return m.type === 'image' ? frames[0].url : this.nearestFrame(frames, Speed.srcAt(c, lt)).url;
+    });
+  },
+
   videoClipEl(it, type, start, dur, th) {
     const c = it.clip, m = it.media, rt = Store.rt(m.id);
+    const isComp = m.type === 'compound';
     const x = this.xOf(start), w = Math.max(4, dur * this.pps);
     const el = h('div', {
-      class: `clip clip-video${type === 'overlay' ? ' clip-overlay' : ''}${this.clipClass(type, c.id)}`,
+      class: `clip clip-video${type === 'overlay' ? ' clip-overlay' : ''}${isComp ? ' clip-compound' : ''}${this.clipClass(type, c.id)}`,
       'data-id': c.id, 'data-type': type,
       style: `left:${x}px;width:${w}px`,
     });
@@ -313,7 +362,13 @@ const Timeline = {
     let n = Math.ceil(w / tw);
     if (n > 120) { n = 120; tw = w / n; }
     const frames = rt.frames || [];
-    if (frames.length) {
+    if (isComp) {
+      el.title = 'Clipe composto — clique duas vezes para editar o que está dentro';
+      for (let k = 0; k < n; k++) {
+        const url = this.compThumb(c.comp, Speed.srcAt(c, Math.min(((k + 0.5) * tw) / this.pps, dur - 0.02)));
+        strip.append(url ? h('img', { src: url, draggable: 'false', alt: '', style: `width:${tw}px` }) : h('div', { class: 'fs-empty', style: `width:${tw}px` }));
+      }
+    } else if (frames.length) {
       for (let k = 0; k < n; k++) {
         const f = m.type === 'image' ? frames[0] : this.nearestFrame(frames, Speed.srcAt(c, ((k + 0.5) * tw) / this.pps));
         strip.append(h('img', { src: f.url, draggable: 'false', alt: '', style: `width:${tw}px` }));
@@ -324,14 +379,18 @@ const Timeline = {
     this.animMarks(el, c, span.en, span.ex, { enter: CLIP_ENTER, exit: CLIP_EXIT, combo: CLIP_COMBO });
     const badges = [];
     if (Speed.pts(c)) badges.push(h('span', { class: 'clip-badge', title: 'Curva de velocidade' }, Icons.el('curve', 12), 'Curva'));
-    else if (m.type === 'video' && (c.speed || 1) !== 1) badges.push(h('span', { class: 'clip-badge' }, Icons.el('gauge', 12), (+c.speed.toFixed(2)) + 'x'));
+    else if ((m.type === 'video' || isComp) && (c.speed || 1) !== 1) badges.push(h('span', { class: 'clip-badge' }, Icons.el('gauge', 12), (+c.speed.toFixed(2)) + 'x'));
     if (c.filter && c.filter !== 'none') badges.push(h('span', { class: 'clip-badge', title: 'Filtro' }, Icons.el('sparkles', 12)));
     if (c.chroma && c.chroma.on) badges.push(h('span', { class: 'clip-badge', title: 'Chroma key' }, Icons.el('pipette', 12)));
     if (KF.any(c)) badges.push(h('span', { class: 'clip-badge', title: 'Tem keyframes' }, Icons.el('diamondFill', 12)));
-    if (m.type === 'video' && (c.muted || c.volume === 0)) badges.push(h('span', { class: 'clip-badge', title: 'Sem som' }, Icons.el('volumeX', 12)));
+    if ((m.type === 'video' || isComp) && (c.muted || c.volume === 0)) badges.push(h('span', { class: 'clip-badge', title: 'Sem som' }, Icons.el('volumeX', 12)));
+    if (isComp) {
+      const n = Store.countItems(c.comp);
+      badges.unshift(h('span', { class: 'clip-badge comp-badge', title: `Clipe composto com ${n} ${n > 1 ? 'itens' : 'item'}` }, Icons.el('group', 12), String(n)));
+    }
     if (badges.length) el.append(h('div', { class: 'clip-badges' }, badges));
     el.append(h('div', { class: 'clip-label' },
-      Icons.el(m.type === 'image' ? 'image' : 'video', 15),
+      Icons.el(isComp ? 'group' : m.type === 'image' ? 'image' : 'video', 15),
       h('span', { class: 'clip-name' }, m.name),
       w > 150 ? h('span', { class: 'clip-time' }, U.fmt(dur)) : null));
     el.append(h('div', { class: 'handle l', 'data-handle': 'l', title: 'Arraste para aparar o início' }), h('div', { class: 'handle r', 'data-handle': 'r', title: 'Arraste para aparar o fim' }));
@@ -874,6 +933,7 @@ const Timeline = {
     if (Store.selection.length > 1 && Store.isSel(type, id)) {
       const n = Store.selection.length;
       Popover.openAt(e.clientX, e.clientY, `${n} itens selecionados`, [
+        { label: 'Criar clipe composto', icon: 'group', key: 'Ctrl+G', onClick: () => Store.groupSel() },
         { label: `Excluir os ${n} itens`, icon: 'trash', key: 'Del', danger: true, onClick: () => Store.deleteSel() },
         { label: 'Tirar a seleção', icon: 'x', key: 'Esc', onClick: () => Store.select(null) },
       ]);
@@ -884,10 +944,14 @@ const Timeline = {
     if (!c) return;
     const m = c.mediaId ? Store.media(c.mediaId) : null;
     const isVid = type === 'video' || type === 'overlay';
-    const items = [
+    const items = [];
+    if (c.comp) {
+      items.push({ label: 'Editar clipe composto', icon: 'enter', onClick: () => Store.enterComp(type, id) });
+      items.push({ label: 'Desfazer clipe composto', icon: 'ungroup', key: 'Ctrl+Shift+G', onClick: () => Store.ungroup(type, id) });
+    }
+    items.push(
       { label: 'Dividir no cursor', icon: 'scissors', key: 'S', onClick: () => Store.split(Engine.time) },
-      { label: 'Duplicar', icon: 'copy', key: 'Ctrl+D', onClick: () => Store.duplicateSel() },
-    ];
+      { label: 'Duplicar', icon: 'copy', key: 'Ctrl+D', onClick: () => Store.duplicateSel() });
     if (isVid && m && m.type === 'video') items.push({ label: 'Extrair áudio', icon: 'music', onClick: () => Store.extractAudio() });
     if (type === 'video' && m && m.type === 'video') items.push({ label: 'Congelar quadro', icon: 'snowflake', onClick: () => App.freezeFrame() });
     if (isVid || type === 'text') items.push({ label: 'Keyframe no cursor', icon: 'diamond', key: 'K', onClick: () => App.keyframe() });
@@ -901,6 +965,7 @@ const Timeline = {
       items.push({ label: 'Marcar batida aqui', icon: 'flag', key: 'M', onClick: () => App.addMark() });
       if (m) items.push({ label: 'Baixar este áudio', icon: 'download', onClick: () => Media.download(m) });
     }
+    if (type !== 'audio' && !c.comp) items.push({ label: 'Criar clipe composto', icon: 'group', key: 'Ctrl+G', onClick: () => Store.groupSel() });
     items.push({ label: 'Excluir', icon: 'trash', key: 'Del', danger: true, onClick: () => Store.deleteSel() });
     Popover.openAt(e.clientX, e.clientY, null, items);
   },
@@ -910,7 +975,8 @@ const Timeline = {
     const tl = $('#timeline');
     if (!tl) return;
     const ruler = this.ruler.clientHeight || 24;
-    const bar = $('.tl-toolbar', tl).offsetHeight || 40;
+    const cr = $('#tlCrumbs');
+    const bar = ($('.tl-toolbar', tl).offsetHeight || 40) + (cr && !cr.hidden ? cr.offsetHeight : 0);
     const gap = 6, ovnew = 16;
     const n = Math.max(1, this.rows.filter(r => r.kind === 'overlay').length);
     const avail = Math.max(150, tl.clientHeight - bar - ruler - gap * (3 + n) - ovnew - 12);
